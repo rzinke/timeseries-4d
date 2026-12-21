@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "timeseries-4d"
+dynamic = ["version"]
+description = "Scattered 3D points carrying displacement timeseries, on NumPy."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+
+# The core classes need NumPy and nothing else.
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+# Reading parquet files (ts4d.io)
+parquet = ["pyarrow"]
+# GDAL is not pip-installable: install it from conda (see requirements.yaml).
+
+# Developer-only (PEP 735): not part of the published package metadata,
+# so end users never see it. Install with `pip install --group dev`
+# (pip >= 25.1), or get pytest from requirements.yaml.
+[dependency-groups]
+dev = ["pytest"]
+
+# One source of truth for the version: src/ts4d/__init__.py
+[tool.setuptools.dynamic]
+version = {attr = "ts4d.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

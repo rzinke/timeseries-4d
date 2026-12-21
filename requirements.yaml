@@ -1,0 +1,11 @@
+name: ts4d
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - numpy
+  - pyarrow
+  - scipy
+  - matplotlib
+  - gdal
+  - pytest
