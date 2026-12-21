@@ -32,17 +32,17 @@ def test_read_everything_matches_the_truth(mock):
     assert np.array_equal(pc.values[:, :, 0], t["values"])           # chronological
     assert np.array_equal(pc.coords[:, 0], t["lon"])
     assert np.array_equal(pc.coords[:, 1], t["lat"])
-    assert np.array_equal(pc.times, t["epochs"])
+    assert np.array_equal(pc.epochs, t["epochs"])
 
 
 def test_spatial_and_temporal_subset_matches_the_truth(mock):
     src, t, crs = mock
     pc, sel = reads(src, bbox=BOX, start="2018-02", stop="2018-04", every=2,
                     crs=crs, components=("LOS",))
-    assert 0 < pc.n_sites < 5000 and 0 < pc.n_times < 8
-    assert np.array_equal(pc.values[:, :, 0], t["values"][np.ix_(sel.sites, sel.epochs)])
+    assert 0 < pc.n_sites < 5000 and 0 < pc.n_epochs < 8
+    assert np.array_equal(pc.values[:, :, 0], t["values"][np.ix_(sel.sites, sel.epoch_indices)])
     assert np.array_equal(pc.coords[:, 0], t["lon"][sel.sites])
-    assert np.array_equal(pc.times, t["epochs"][sel.epochs])
+    assert np.array_equal(pc.epochs, t["epochs"][sel.epoch_indices])
     assert (pc.coords[:, 0] >= BOX[0]).all() and (pc.coords[:, 0] <= BOX[2]).all()
 
 
@@ -84,7 +84,7 @@ def test_reads_only_the_touched_groups_and_the_chosen_columns(make_parquet, wgs8
         pc = src.read(sel, crs=wgs84, components=("LOS",), attrs=["flag"])
     assert sel.row_groups.tolist() == [0]
     assert [i for i, _ in calls] == [0]              # one group, not five
-    wanted = {src.epoch_columns[j] for j in sel.epochs} | {"flag"}
+    wanted = {src.epoch_columns[j] for j in sel.epoch_indices} | {"flag"}
     assert set(calls[0][1]) == wanted                # no other epoch, no other attribute
     assert pc.n_sites == sel.n_sites
 

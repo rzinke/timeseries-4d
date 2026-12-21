@@ -9,4 +9,4 @@ from .collection import PointCollection
 from .series import PointSeries
 
 __all__ = ["PointCollection", "PointSeries"]
-__version__ = "0.1.0"
+__version__ = "0.5.0"

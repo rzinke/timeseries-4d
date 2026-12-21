@@ -5,26 +5,26 @@ from ts4d import PointCollection
 
 
 @pytest.fixture
-def los(sites, times, wgs84):
+def los(sites, epochs, wgs84):
     """Keyword arguments for a valid single-component collection."""
-    return dict(coords=np.c_[sites["lon"], sites["lat"]], times=times,
+    return dict(coords=np.c_[sites["lon"], sites["lat"]], epochs=epochs,
                 values=sites["v"], components=("LOS",), crs=wgs84)
 
 
 #### Construction
-def test_from_lonlat_column_order(sites, times, wgs84):
+def test_from_lonlat_column_order(sites, epochs, wgs84):
     pc = PointCollection.from_lonlat(
-        lon=sites["lon"], lat=sites["lat"], times=times,
+        lon=sites["lon"], lat=sites["lat"], epochs=epochs,
         values=sites["v"], components=("LOS",), crs=wgs84)
     assert np.array_equal(pc.coords[:, 0], sites["lon"])
     assert np.array_equal(pc.coords[:, 1], sites["lat"])
     assert np.isnan(pc.coords[:, 2]).all()          # unknown height, not 0
 
 
-def test_height_lands_in_third_column(sites, times, wgs84, rng):
+def test_height_lands_in_third_column(sites, epochs, wgs84, rng):
     h = rng.uniform(400, 600, len(sites["lon"]))
     pc = PointCollection.from_lonlat(
-        lon=sites["lon"], lat=sites["lat"], height=h, times=times,
+        lon=sites["lon"], lat=sites["lat"], height=h, epochs=epochs,
         values=sites["v"], components=("LOS",), crs=wgs84)
     assert np.array_equal(pc.coords[:, 2], h)
 
@@ -59,18 +59,18 @@ def test_cannot_rebind_but_can_edit_in_place(los, sites):
 
 
 #### Components
-def test_lookup_by_name_independent_of_order(sites, times, wgs84):
+def test_lookup_by_name_independent_of_order(sites, epochs, wgs84):
     cube = sites["cube"]
-    kw = dict(coords=np.c_[sites["lon"], sites["lat"]], times=times, crs=wgs84)
+    kw = dict(coords=np.c_[sites["lon"], sites["lat"]], epochs=epochs, crs=wgs84)
     enu = PointCollection(values=cube, components=("E", "N", "U"), **kw)
     ue = PointCollection(values=cube[:, :, [2, 0]], components=("U", "E"), **kw)
     assert np.array_equal(enu.get_component("U"), cube[:, :, 2])
     assert np.array_equal(ue.get_component("E"), cube[:, :, 0])
 
 
-def test_get_component_copy_vs_view(sites, times, wgs84):
+def test_get_component_copy_vs_view(sites, epochs, wgs84):
     pc = PointCollection(
-        coords=np.c_[sites["lon"], sites["lat"]], times=times,
+        coords=np.c_[sites["lon"], sites["lat"]], epochs=epochs,
         values=sites["cube"].copy(), components=("E", "N", "U"), crs=wgs84)
     pc.get_component("N")[:] = 0                     # copy: no effect
     assert not (pc.values[:, :, 1] == 0).all()
@@ -95,10 +95,10 @@ def test_bad_components(los, components, exc):
         PointCollection(**{**los, "components": components})
 
 
-def test_duplicate_labels_rejected(sites, times, wgs84):
+def test_duplicate_labels_rejected(sites, epochs, wgs84):
     with pytest.raises(ValueError, match="unique"):
         PointCollection(
-            coords=np.c_[sites["lon"], sites["lat"]], times=times,
+            coords=np.c_[sites["lon"], sites["lat"]], epochs=epochs,
             values=sites["cube"], components=("E", "N", "N"), crs=wgs84)
 
 
@@ -108,16 +108,16 @@ def test_components_required(los):
         PointCollection(**los)
 
 
-#### Validation of shapes and times
-def test_times_must_increase(los, times):
+#### Validation of shapes and epochs
+def test_times_must_increase(los, epochs):
     with pytest.raises(ValueError, match="strictly increasing"):
-        PointCollection(**{**los, "times": times[::-1]})
+        PointCollection(**{**los, "epochs": epochs[::-1]})
 
 
-def test_times_reject_nat(los, times):
+def test_times_reject_nat(los, epochs):
     nat = np.array(["NaT"], dtype="datetime64[D]")
     with pytest.raises(ValueError, match="NaT"):
-        PointCollection(**{**los, "times": np.concatenate([times[:-1], nat])})
+        PointCollection(**{**los, "epochs": np.concatenate([epochs[:-1], nat])})
 
 
 def test_site_count_mismatch(los):
@@ -155,75 +155,75 @@ def test_repr_names_crs_and_components(los, undefined_crs):
 
 
 #### Longitude / latitude protection
-def test_from_lonlat_catches_us_style_swap(times, wgs84, rng):
+def test_from_lonlat_catches_us_style_swap(epochs, wgs84, rng):
     lon, lat = rng.uniform(-125, -115, 50), rng.uniform(33, 37, 50)
     v = np.zeros((50, 12), np.float32)
     with pytest.raises(ValueError, match="swapped"):
-        PointCollection.from_lonlat(lon=lat, lat=lon, times=times, values=v,
+        PointCollection.from_lonlat(lon=lat, lat=lon, epochs=epochs, values=v,
                                     components=("LOS",), crs=wgs84)
 
 
-def test_from_lonlat_check_works_with_undefined_crs(times, undefined_crs, rng):
+def test_from_lonlat_check_works_with_undefined_crs(epochs, undefined_crs, rng):
     lon, lat = rng.uniform(-125, -115, 50), rng.uniform(33, 37, 50)
     v = np.zeros((50, 12), np.float32)
     with pytest.raises(ValueError, match="swapped"):
-        PointCollection.from_lonlat(lon=lat, lat=lon, times=times, values=v,
+        PointCollection.from_lonlat(lon=lat, lat=lon, epochs=epochs, values=v,
                                     components=("LOS",), crs=undefined_crs)
 
 
-def test_easting_passed_as_lon(sites, times, wgs84, rng):
+def test_easting_passed_as_lon(sites, epochs, wgs84, rng):
     with pytest.raises(ValueError, match="easting"):
         PointCollection.from_lonlat(
-            lon=rng.uniform(6e5, 7e5, 1000), lat=sites["lat"], times=times,
+            lon=rng.uniform(6e5, 7e5, 1000), lat=sites["lat"], epochs=epochs,
             values=sites["v"], components=("LOS",), crs=wgs84)
 
 
-def test_raw_coords_checked_when_crs_geographic(times, wgs84, rng):
+def test_raw_coords_checked_when_crs_geographic(epochs, wgs84, rng):
     xy = np.c_[rng.uniform(33, 37, 50), rng.uniform(-125, -115, 50)]  # lat, lon
     with pytest.raises(ValueError, match="swapped"):
-        PointCollection(coords=xy, times=times, values=np.zeros((50, 12)),
+        PointCollection(coords=xy, epochs=epochs, values=np.zeros((50, 12)),
                         components=("LOS",), crs=wgs84)
 
 
-def test_projected_coordinates_are_not_range_checked(sites, times, utm32, rng):
+def test_projected_coordinates_are_not_range_checked(sites, epochs, utm32, rng):
     pc = PointCollection.from_xy(
         x=rng.uniform(6e5, 7e5, 1000), y=rng.uniform(5.3e6, 5.4e6, 1000),
-        times=times, values=sites["v"], components=("LOS",), crs=utm32)
+        epochs=epochs, values=sites["v"], components=("LOS",), crs=utm32)
     assert pc.n_sites == 1000
 
 
-def test_from_lonlat_refuses_projected_crs(sites, times, utm32):
+def test_from_lonlat_refuses_projected_crs(sites, epochs, utm32):
     with pytest.raises(ValueError, match="from_xy"):
         PointCollection.from_lonlat(
-            lon=sites["lon"], lat=sites["lat"], times=times,
+            lon=sites["lon"], lat=sites["lat"], epochs=epochs,
             values=sites["v"], components=("LOS",), crs=utm32)
 
 
-def test_from_xy_refuses_geographic_crs(sites, times, wgs84):
+def test_from_xy_refuses_geographic_crs(sites, epochs, wgs84):
     with pytest.raises(ValueError, match="from_lonlat"):
         PointCollection.from_xy(
-            x=sites["lon"], y=sites["lat"], times=times,
+            x=sites["lon"], y=sites["lat"], epochs=epochs,
             values=sites["v"], components=("LOS",), crs=wgs84)
 
 
-def test_coordinate_arguments_are_keyword_only(sites, times, wgs84):
+def test_coordinate_arguments_are_keyword_only(sites, epochs, wgs84):
     with pytest.raises(TypeError):
-        PointCollection.from_lonlat(sites["lon"], sites["lat"], times=times,
+        PointCollection.from_lonlat(sites["lon"], sites["lat"], epochs=epochs,
                                     values=sites["v"], components=("LOS",),
                                     crs=wgs84)
 
 
-def test_lonlat_length_mismatch(sites, times, wgs84):
+def test_lonlat_length_mismatch(sites, epochs, wgs84):
     with pytest.raises(ValueError, match="equal length"):
         PointCollection.from_lonlat(
-            lon=sites["lon"], lat=sites["lat"][:5], times=times,
+            lon=sites["lon"], lat=sites["lat"][:5], epochs=epochs,
             values=sites["v"], components=("LOS",), crs=wgs84)
 
 
-def test_known_limit_in_range_swap_is_not_caught(sites, times, wgs84):
+def test_known_limit_in_range_swap_is_not_caught(sites, epochs, wgs84):
     """Documents a limitation: a Munich-style swap is still valid degrees."""
     pc = PointCollection.from_lonlat(
-        lon=sites["lat"], lat=sites["lon"], times=times,
+        lon=sites["lat"], lat=sites["lon"], epochs=epochs,
         values=sites["v"], components=("LOS",), crs=wgs84)
     assert pc.n_sites == 1000                        # passes, wrongly
 
@@ -293,13 +293,13 @@ def test_site_attr_names_must_be_nonempty_strings(los, name):
         PointCollection(**los, site_attrs={name: np.zeros(1000)})
 
 
-def test_site_attrs_pass_through_the_named_constructors(sites, times, wgs84, utm32, attrs, rng):
+def test_site_attrs_pass_through_the_named_constructors(sites, epochs, wgs84, utm32, attrs, rng):
     a = PointCollection.from_lonlat(
-        lon=sites["lon"], lat=sites["lat"], times=times, values=sites["v"],
+        lon=sites["lon"], lat=sites["lat"], epochs=epochs, values=sites["v"],
         components=("LOS",), crs=wgs84, site_attrs=attrs)
     b = PointCollection.from_xy(
         x=rng.uniform(6e5, 7e5, 1000), y=rng.uniform(5.3e6, 5.4e6, 1000),
-        times=times, values=sites["v"], components=("LOS",), crs=utm32,
+        epochs=epochs, values=sites["v"], components=("LOS",), crs=utm32,
         site_attrs=attrs)
     assert set(a.site_attrs) == set(b.site_attrs) == {"coh", "flag"}
 

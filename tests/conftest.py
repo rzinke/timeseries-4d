@@ -77,7 +77,7 @@ def rng():
 
 
 @pytest.fixture
-def times():
+def epochs():
     return np.datetime64("2018-01-03") + np.arange(12) * np.timedelta64(6, "D")
 
 

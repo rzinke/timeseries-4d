@@ -52,19 +52,19 @@ class Selection:
 
     Made by `ParquetSource.select`, never by hand. All arrays are read-only.
 
-        sites       (n,) int64   row indices in the file, sorted and unique
-        epochs      (m,) int64   indices into `ParquetSource.epochs`
-        times       (m,) datetime64[D]   the chosen epochs themselves
+        sites          (n,) int64   row indices in the file, sorted and unique
+        epochs         (m,) datetime64[D]   the chosen epochs themselves
+        epoch_indices  (m,) int64   positions into `ParquetSource.epochs`
         row_groups  (g,) int64   row groups that hold the chosen sites
         source      Path         the file these indices belong to
     """
 
-    __slots__ = ("_sites", "_epochs", "_times", "_row_groups", "_source")
+    __slots__ = ("_sites", "_epoch_indices", "_epochs", "_row_groups", "_source")
 
-    def __init__(self, *, sites, epochs, times, row_groups, source):
+    def __init__(self, *, sites, epoch_indices, epochs, row_groups, source):
         self._sites = self._frozen_(sites, np.int64)
-        self._epochs = self._frozen_(epochs, np.int64)
-        self._times = self._frozen_(times, "datetime64[D]")
+        self._epoch_indices = self._frozen_(epoch_indices, np.int64)
+        self._epochs = self._frozen_(epochs, "datetime64[D]")
         self._row_groups = self._frozen_(row_groups, np.int64)
         self._source = source
 
@@ -83,8 +83,8 @@ class Selection:
         return self._epochs
 
     @property
-    def times(self) -> np.ndarray:
-        return self._times
+    def epoch_indices(self) -> np.ndarray:
+        return self._epoch_indices
 
     @property
     def row_groups(self) -> np.ndarray:
@@ -122,7 +122,7 @@ class ParquetSource:
 
     Attributes of interest (all read-only)
     --------------------------------------
-    n_sites, n_times, n_row_groups
+    n_sites, n_epochs, n_row_groups
     epochs          (T,) datetime64[D], chronological
     epoch_columns   column names in the same chronological order
     attr_columns    {name: type} for every non-epoch, non-geometry column
@@ -288,7 +288,7 @@ class ParquetSource:
         return int(self._pf.metadata.num_rows)
 
     @property
-    def n_times(self) -> int:
+    def n_epochs(self) -> int:
         return len(self._epochs)
 
     @property
@@ -442,7 +442,7 @@ class ParquetSource:
         counted, so a file that marks gaps with NaN reports zeros here.
         """
         md = self._pf.metadata
-        if md.num_row_groups == 0 or self.n_times == 0:
+        if md.num_row_groups == 0 or self.n_epochs == 0:
             return None
 
         # Map column name -> position in the row-group tables (flat columns)
@@ -450,7 +450,7 @@ class ParquetSource:
         position = {first.column(j).path_in_schema: j
                     for j in range(first.num_columns)}
 
-        counts = np.zeros(self.n_times, dtype=np.int64)
+        counts = np.zeros(self.n_epochs, dtype=np.int64)
         for g in range(md.num_row_groups):
             group = md.row_group(g)
             for t, name in enumerate(self.epoch_columns):
@@ -465,7 +465,7 @@ class ParquetSource:
     def cube_nbytes(self) -> int:
         """Memory for the full (N, T, 1) values cube if every site and epoch
         were loaded, using the epoch columns' own float width (else 4 bytes)."""
-        return self.n_sites * self.n_times * self._cube_itemsize_()
+        return self.n_sites * self.n_epochs * self._cube_itemsize_()
 
     def _cube_dtype_(self) -> np.dtype:
         """Float dtype of the values cube: as wide as the widest epoch column."""
@@ -599,7 +599,7 @@ class ParquetSource:
             site_idx = np.flatnonzero(keep)
 
         # ---- epochs
-        keep_t = np.ones(self.n_times, dtype=bool)
+        keep_t = np.ones(self.n_epochs, dtype=bool)
         if start is not None:
             keep_t &= self._epochs >= np.datetime64(start, "D")
         if stop is not None:
@@ -620,7 +620,8 @@ class ParquetSource:
         groups = np.unique(np.searchsorted(self._bounds, site_idx, side="right") - 1)
 
         return Selection(
-            sites=site_idx, epochs=epoch_idx, times=self._epochs[epoch_idx],
+            sites=site_idx, epoch_indices=epoch_idx,
+            epochs=self._epochs[epoch_idx],
             row_groups=groups, source=self._path,
         )
 
@@ -676,7 +677,7 @@ class ParquetSource:
         mask[arr] = True
         return mask
 
-    def describe(self, selection) -> str:
+    def describe_selection(self, selection) -> str:
         """What reading this selection would cost, before reading anything.
 
         'decodes' is the epoch data of every row group the sites fall in,
@@ -691,8 +692,8 @@ class ParquetSource:
 
         lines = [
             f"Selection: {selection.n_sites:,} of {self.n_sites:,} sites, "
-            f"{selection.n_epochs} of {self.n_times} epochs",
-            f"  epochs        {selection.times[0]} .. {selection.times[-1]}",
+            f"{selection.n_epochs} of {self.n_epochs} epochs",
+            f"  epochs        {selection.epochs[0]} .. {selection.epochs[-1]}",
             f"  row groups    {len(selection.row_groups)} of "
             f"{self.n_row_groups} touched",
         ]
@@ -813,7 +814,7 @@ class ParquetSource:
         xy = self.coords[selection.sites]
 
         # ---- allocate the result
-        epoch_names = [self.epoch_columns[j] for j in selection.epochs]
+        epoch_names = [self.epoch_columns[j] for j in selection.epoch_indices]
         values = np.empty((n, m, 1), dtype=self._cube_dtype_())
         attr_arrays = {
             name: np.empty(n, dtype=self._np_dtype_(self._others[name].type))
@@ -852,7 +853,7 @@ class ParquetSource:
         if height_array is not None:
             z = height_array                            # explicit wins
 
-        common = dict(times=selection.times, values=values,
+        common = dict(epochs=selection.epochs, values=values,
                       components=components, crs=crs, site_attrs=attr_arrays)
         kind = self.file_crs_kind
         if kind == "geographic":
@@ -974,12 +975,12 @@ class ParquetSource:
         else:
             lines.append(f"  sites        {self.n_sites:,} (no row groups)")
 
-        if self.n_times:
+        if self.n_epochs:
             line = (
-                f"  epochs       {self.n_times}, {self._epochs[0]} .. "
+                f"  epochs       {self.n_epochs}, {self._epochs[0]} .. "
                 f"{self._epochs[-1]} ({', '.join(self.epoch_types)})"
             )
-            if self.n_times > 1:
+            if self.n_epochs > 1:
                 gaps = np.diff(self._epochs).astype(int)
                 line += (
                     f"\n               step: median {int(np.median(gaps))} d "
@@ -989,7 +990,7 @@ class ParquetSource:
         else:
             lines.append("  epochs       none")
 
-        if self.n_times:
+        if self.n_epochs:
             nulls = self.epoch_null_counts
             if nulls is None:
                 lines.append(
@@ -1003,7 +1004,7 @@ class ParquetSource:
                 )
             else:
                 total = int(nulls.sum())
-                frac = total / (self.n_sites * self.n_times)
+                frac = total / (self.n_sites * self.n_epochs)
                 lines.append(
                     f"  nulls        {total:,} ({frac:.1%} of the cube); "
                     f"per epoch {nulls.min():,}-{nulls.max():,} "
@@ -1042,7 +1043,7 @@ class ParquetSource:
     def __repr__(self):
         return (
             f"<ParquetSource {self._path.name}: {self.n_sites:,} sites x "
-            f"{self.n_times} epochs, {self.n_row_groups} row groups>"
+            f"{self.n_epochs} epochs, {self.n_row_groups} row groups>"
         )
 
 

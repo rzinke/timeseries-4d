@@ -13,6 +13,70 @@ Check which version you are actually running with:
 import ts4d; print(ts4d.__version__, ts4d.__file__)
 ```
 
+## [0.5.0] - 2026-12-21
+
+### Added
+
+- `PointCollection.reduce_sites(center=, error=, min_sites=)`: collapses
+  every site into one `PointSeries` holding a centre and a spread per epoch.
+  `center` is 'mean' or 'median'; `error` is 'standard_deviation' (ddof=1),
+  'standard_error' (that divided by the root of the contributing count),
+  'mad' (the median absolute deviation, scaled by 1.4826 so it is
+  comparable with a standard deviation) or None. Epochs with fewer than
+  `min_sites` contributing sites get NaN for the centre, and any epoch with
+  fewer than two gets NaN for the error, because a spread across one site is
+  unknown rather than zero. The result's `coords` is the centroid of the
+  sites, which is a position where no scatterer exists, so `attrs` records
+  `n_sites`, `center` and `error` to mark the series as derived.
+- `PointSeries.epoch_attrs`: a read-only mapping of name to `(T,)` array,
+  one value per epoch, parallel to `attrs` holding one value for the series.
+  `reduce_sites` fills `n_contributing`, which is what converts a standard
+  deviation into a standard error and back, and shows which epochs rest on
+  two sites rather than five.
+
+### Notes
+
+- A spread across neighbouring sites measures only the noise that differs
+  between them. Atmospheric delay is smooth over kilometres, so every site
+  in a tight cluster carries the same atmospheric offset at each epoch and
+  the spread says nothing about it. Error bars from a small cluster are
+  optimistic; honest ones need a wider baseline or a reference area.
+
+## [0.4.0] - 2026-12-21
+
+### Added
+
+- `PointCollection.nearest(x=, y=, radius_m=, units=)`: the single closest
+  site, as a `PointSeries`. `radius_m` is required; if nothing is that
+  close, it raises and says how far the nearest site actually is. Ties go to
+  the lowest index. Deliberately asymmetric with `within`, which returns an
+  empty collection instead of raising, because a `PointSeries` cannot be
+  empty. It existed before 0.1.0, was removed, and is back after the
+  round trip showed that the explicit `argmin` spelling was worse at the
+  call site.
+
+## [0.3.0] - 2026-12-21
+
+### Changed
+
+- "times" is now "epochs" everywhere, because `197 times` in a repr reads
+  like multiplication. On `PointCollection` and `PointSeries`: the `times`
+  property and the `times=` constructor argument are now `epochs`, `n_times`
+  is `n_epochs`, and `select_times()` is `select_epochs()`.
+- `Selection.times` (the dates) is now `Selection.epochs`, and what used to
+  be `Selection.epochs` (positions into `ParquetSource.epochs`) is now
+  `Selection.epoch_indices`. Before this, the same word meant dates on one
+  object and indices on another.
+
+## [0.2.0] - 2026-12-21
+
+### Changed
+
+- `ParquetSource.describe()` is now `ParquetSource.describe_selection()`.
+  The old name read like it would describe the source itself, which is what
+  `summary()` does. No alias is kept: while the major version is 0, names
+  get fixed rather than carried.
+
 ## [0.1.0] - 2026-12-21
 
 First version with a number worth quoting. Everything below was built
@@ -44,8 +108,8 @@ across the sessions leading up to this point.
   sizes, compression and notes. `summary()` returns a printable overview,
   so use `print(src.summary())`.
 - `ParquetSource.select(bbox=, start=, stop=, every=, sites=)` returns a
-  `Selection`, and `describe(sel)` returns a printable report of what
-  reading it would cost.
+  `Selection`, and `describe_selection(sel)` returns a printable report of
+  what reading it would cost.
 - `ParquetSource.read(selection, components=, crs=None, attrs=, height=,
   max_bytes=, verbose=)` loads a selection into a `PointCollection`, reading
   only the row groups the selection touches and only the columns asked for.

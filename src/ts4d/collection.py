@@ -13,7 +13,7 @@ class PointCollection:
     Stored as plain arrays, never as a list of per-site objects:
 
         coords      (N, 3)     float64   x, y, z of each site (z is NaN if unknown)
-        times       (T,)       datetime64[D], strictly increasing
+        epochs       (T,)       datetime64[D], strictly increasing
         values      (N, T, K)  float
         errors      (N, T, K)  float | None
         components  (K,)       labels for the last axis of `values`
@@ -41,7 +41,7 @@ class PointCollection:
         PointCollection.from_xy(x=..., y=...)           map units (e.g. UTM)
         PointCollection(coords=...)                     raw (N, 2|3) array
 
-    All sites share the same `times`. A missing measurement is NaN.
+    All sites share the same `epochs`. A missing measurement is NaN.
 
     The arrays are exposed read-only as *attributes* (you cannot rebind
     `pc.values`), but their contents can still be changed in place
@@ -50,7 +50,7 @@ class PointCollection:
     """
 
     def __init__(
-        self, *, coords, times, values, components, crs, errors=None,
+        self, *, coords, epochs, values, components, crs, errors=None,
         site_attrs=None,
     ):
         """
@@ -60,7 +60,7 @@ class PointCollection:
             Site positions as (x, y[, z]). A missing third column is filled
             with NaN. Prefer `from_lonlat` / `from_xy`, which make the meaning
             of each column explicit at the call site.
-        times : array-like of datetime64, (T,)
+        epochs : array-like of datetime64, (T,)
             Epochs, strictly increasing.
         values : array-like, (N, T) or (N, T, K)
             Displacement. A 2D array is treated as K = 1.
@@ -90,7 +90,7 @@ class PointCollection:
             coords = np.column_stack([coords, np.full(len(coords), np.nan)])
 
         self._coords = coords
-        self._times = np.asarray(times, dtype="datetime64[D]")
+        self._epochs = np.asarray(epochs, dtype="datetime64[D]")
         self._values = self._as_cube_(values)
         self._errors = None if errors is None else self._as_cube_(errors)
         self._components = self._as_labels_(components)
@@ -102,7 +102,7 @@ class PointCollection:
     ## Alternative constructors: the name says what the columns are
     @classmethod
     def from_lonlat(
-        cls, *, lon, lat, height=None, times, values, components, crs,
+        cls, *, lon, lat, height=None, epochs, values, components, crs,
         errors=None, site_attrs=None,
     ):
         """Build from geographic coordinates (degrees).
@@ -127,14 +127,14 @@ class PointCollection:
         cls._check_lonlat_ranges_(coords[:, 0], coords[:, 1])
 
         return cls(
-            coords=coords, times=times, values=values,
+            coords=coords, epochs=epochs, values=values,
             components=components, crs=crs, errors=errors,
             site_attrs=site_attrs,
         )
 
     @classmethod
     def from_xy(
-        cls, *, x, y, height=None, times, values, components, crs,
+        cls, *, x, y, height=None, epochs, values, components, crs,
         errors=None, site_attrs=None,
     ):
         """Build from projected coordinates (easting, northing) in map units."""
@@ -150,7 +150,7 @@ class PointCollection:
         coords = cls._stack_xyz_(x, y, height, "x", "y")
 
         return cls(
-            coords=coords, times=times, values=values,
+            coords=coords, epochs=epochs, values=values,
             components=components, crs=crs, errors=errors,
             site_attrs=site_attrs,
         )
@@ -286,14 +286,14 @@ class PointCollection:
         if self._crs_kind_(self._crs) == "geographic":
             self._check_lonlat_ranges_(self._coords[:, 0], self._coords[:, 1])
 
-        if self._times.ndim != 1:
-            raise ValueError(f"times must be 1D, got {self._times.ndim}D")
+        if self._epochs.ndim != 1:
+            raise ValueError(f"epochs must be 1D, got {self._epochs.ndim}D")
 
-        if np.isnat(self._times).any():
-            raise ValueError("times contains NaT (missing dates)")
+        if np.isnat(self._epochs).any():
+            raise ValueError("epochs contains NaT (missing dates)")
 
-        if np.any(np.diff(self._times) <= np.timedelta64(0, "D")):
-            raise ValueError("times must be strictly increasing")
+        if np.any(np.diff(self._epochs) <= np.timedelta64(0, "D")):
+            raise ValueError("epochs must be strictly increasing")
 
         if self._values.ndim != 3:
             raise ValueError(
@@ -301,11 +301,11 @@ class PointCollection:
                 f"got {self._values.shape}"
             )
 
-        expected = (len(self._coords), len(self._times))
+        expected = (len(self._coords), len(self._epochs))
         if self._values.shape[:2] != expected:
             raise ValueError(
                 f"values has shape {self._values.shape}, but "
-                f"{len(self._coords)} sites and {len(self._times)} times "
+                f"{len(self._coords)} sites and {len(self._epochs)} epochs "
                 f"require ({expected[0]}, {expected[1]}, K)"
             )
 
@@ -340,8 +340,8 @@ class PointCollection:
         return self._coords
 
     @property
-    def times(self) -> np.ndarray:
-        return self._times
+    def epochs(self) -> np.ndarray:
+        return self._epochs
 
     @property
     def values(self) -> np.ndarray:
@@ -398,7 +398,7 @@ class PointCollection:
         return self._values.shape[0]
 
     @property
-    def n_times(self) -> int:
+    def n_epochs(self) -> int:
         return self._values.shape[1]
 
     @property
@@ -411,7 +411,7 @@ class PointCollection:
 
     @property
     def nbytes(self) -> int:
-        total = self._coords.nbytes + self._times.nbytes + self._values.nbytes
+        total = self._coords.nbytes + self._epochs.nbytes + self._values.nbytes
         if self._errors is not None:
             total += self._errors.nbytes
         return total
@@ -443,7 +443,7 @@ class PointCollection:
                 raise IndexError(
                     f"site {i} is out of range for {self.n_sites} sites")
             return PointSeries(
-                coords=self._coords[i].copy(), times=self._times,
+                coords=self._coords[i].copy(), epochs=self._epochs,
                 values=self._values[i].copy(),
                 errors=None if self._errors is None else self._errors[i].copy(),
                 components=self._components, crs=self._crs,
@@ -469,13 +469,13 @@ class PointCollection:
 
         # Fancy indexing with an array always copies
         return PointCollection(
-            coords=self._coords[idx], times=self._times,
+            coords=self._coords[idx], epochs=self._epochs,
             values=self._values[idx],
             errors=None if self._errors is None else self._errors[idx],
             components=self._components, crs=self._crs,
             site_attrs={k: v[idx] for k, v in self._site_attrs.items()})
 
-    def select_times(self, *, start=None, stop=None, every=None):
+    def select_epochs(self, *, start=None, stop=None, every=None):
         """Keep some epochs, for all sites. Returns a new collection (a copy).
 
         Same vocabulary as the file reader's `select`:
@@ -491,11 +491,11 @@ class PointCollection:
         collection without a time axis is almost always a mistake.
         (`pc[...]` picks sites; this picks epochs.)
         """
-        keep = np.ones(self.n_times, dtype=bool)
+        keep = np.ones(self.n_epochs, dtype=bool)
         if start is not None:
-            keep &= self._times >= np.datetime64(start, "D")
+            keep &= self._epochs >= np.datetime64(start, "D")
         if stop is not None:
-            keep &= self._times < np.datetime64(stop, "D")
+            keep &= self._epochs < np.datetime64(stop, "D")
         idx = np.flatnonzero(keep)
         if every is not None:
             if isinstance(every, (bool, np.bool_)) or \
@@ -505,15 +505,128 @@ class PointCollection:
         if idx.size == 0:
             raise ValueError(
                 f"no epochs between start={start!r} and stop={stop!r}. "
-                f"This collection spans {self._times[0]} to {self._times[-1]}"
-                if self.n_times else "this collection has no epochs")
+                f"This collection spans {self._epochs[0]} to {self._epochs[-1]}"
+                if self.n_epochs else "this collection has no epochs")
 
         return PointCollection(
-            coords=self._coords.copy(), times=self._times[idx],
+            coords=self._coords.copy(), epochs=self._epochs[idx],
             values=self._values[:, idx],            # an index array: a copy
             errors=None if self._errors is None else self._errors[:, idx],
             components=self._components, crs=self._crs,
             site_attrs={k: v.copy() for k, v in self._site_attrs.items()})
+
+    ## Reduction across sites
+    # The scaling that makes a median absolute deviation comparable with a
+    # standard deviation for normally distributed data. Without it the two
+    # `error` options would not be interchangeable in the same slot.
+    MAD_TO_SIGMA = 1.4826
+
+    def reduce_sites(self, *, center="mean", error="standard_deviation",
+                     min_sites=1):
+        """Collapse every site into one PointSeries: a centre and a spread.
+
+        Parameters
+        ----------
+        center : {'mean', 'median'}
+            The statistic for `values`. 'median' resists the handful of
+            sites that an unwrapping error has sent somewhere else.
+        error : {'standard_deviation', 'standard_error', 'mad'} or None
+            The statistic for `errors`, which describes something different
+            in each case. 'standard_deviation' (ddof=1) is how much the sites
+            disagree with each other. 'standard_error' is that divided by the
+            square root of the contributing count: how well the centre itself
+            is known. 'mad' is the median absolute deviation, scaled by
+            1.4826 so it is comparable with a standard deviation; it is the
+            robust partner for center='median'. None leaves `errors` unset.
+        min_sites : int
+            Epochs with fewer than this many contributing sites get NaN for
+            the centre. The error needs at least two sites whatever this
+            says, because a spread across one site is not zero, it is
+            unknown.
+
+        Returns
+        -------
+        PointSeries
+            `coords` is the centroid of the contributing sites, which is a
+            position where no scatterer exists: this is a derived series,
+            not a measurement. `attrs` records `n_sites`, `center` and
+            `error` to say so, and `epoch_attrs['n_contributing']` holds the
+            count behind each epoch, which is also what converts a standard
+            deviation into a standard error and back.
+
+        Notes
+        -----
+        A spread across neighbouring sites measures the noise that differs
+        between them. The atmospheric delay does not: it is smooth over
+        kilometres, so every site in a small cluster carries the same
+        atmospheric offset at each epoch and the spread says nothing about
+        it. Error bars from a tight cluster are therefore optimistic.
+        """
+        from .series import PointSeries           # series imports collection
+
+        if center not in ("mean", "median"):
+            raise ValueError(
+                f"center must be 'mean' or 'median', got {center!r}")
+        if error is not None and error not in (
+                "standard_deviation", "standard_error", "mad"):
+            raise ValueError(
+                f"error must be 'standard_deviation', 'standard_error', "
+                f"'mad' or None, got {error!r}")
+        if isinstance(min_sites, (bool, np.bool_)) or \
+                not isinstance(min_sites, (int, np.integer)) or min_sites < 1:
+            raise ValueError(
+                f"min_sites must be an integer >= 1, got {min_sites!r}")
+        if self.n_sites == 0:
+            raise ValueError("this collection has no sites to reduce")
+
+        values = self._values
+        good = np.isfinite(values)
+        # Sites valid in every component, so the count means one thing
+        counts = good.all(axis=2).sum(axis=0)              # (T,)
+        enough_centre = counts >= min_sites
+        enough_error = counts >= 2
+
+        centre = self._nan_stat_(center, values)
+        centre[~enough_centre] = np.nan
+
+        errors = None
+        if error is not None:
+            if error == "mad":
+                deviation = np.abs(values - self._nan_stat_("median", values))
+                errors = self.MAD_TO_SIGMA * self._nan_stat_("median", deviation)
+            else:
+                errors = self._nan_stat_("std", values)
+                if error == "standard_error":
+                    # counts is (T,); broadcast it across the components
+                    errors = errors / np.sqrt(np.maximum(counts, 1))[:, None]
+            errors[~enough_error] = np.nan
+
+        # Centroid of the sites that have a position at all
+        coords = self._nan_stat_("mean", self._coords[:, None, :])[0]
+
+        return PointSeries(
+            coords=coords, epochs=self._epochs, values=centre, errors=errors,
+            components=self._components, crs=self._crs,
+            attrs={"n_sites": self.n_sites, "center": center,
+                   "error": "none" if error is None else error},
+            epoch_attrs={"n_contributing": counts})
+
+    @staticmethod
+    def _nan_stat_(which, arr):
+        """nanmean / nanmedian / nanstd over axis 0, without the warnings.
+
+        NumPy warns on an all-NaN slice and on a one-sample standard
+        deviation, and both are ordinary here: an epoch can lose every site
+        to a gap. The result is NaN either way, which is what the caller
+        wants, so the warning is suppressed rather than allowed to surface as
+        an error under `-W error`.
+        """
+        import warnings
+        fn = {"mean": np.nanmean, "median": np.nanmedian, "std": np.nanstd}[which]
+        kwargs = {"ddof": 1} if which == "std" else {}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return np.asarray(fn(arr, axis=0, **kwargs), dtype=np.float64)
 
     ## Spatial queries
     def _coord_units_(self, units=None) -> str:
@@ -613,6 +726,38 @@ class PointCollection:
         d = self.distances_to(x=x, y=y, units=units)
         return self[np.isfinite(d) & (d <= radius_m)]
 
+    def nearest(self, *, x, y, radius_m, units=None):
+        """The single closest site to (x, y), as a PointSeries.
+
+        `radius_m` is required and is not a hint: if the closest site lies
+        further away than that, this raises rather than handing back a site
+        from somewhere else entirely, which is what a mistyped coordinate
+        looks like. The error says how far the nearest site actually is.
+        Ties go to the lowest index.
+
+        Note the deliberate asymmetry with `within`, which returns an empty
+        collection when nothing is in range. A PointSeries cannot be empty,
+        so there would be nothing to hand back. Where an empty neighbourhood
+        is an ordinary outcome you want to test for rather than an error,
+        use `within`.
+        """
+        self._check_radius_(radius_m)
+        if self.n_sites == 0:
+            raise ValueError("this collection has no sites")
+
+        d = self.distances_to(x=x, y=y, units=units)
+        # NaN would win an argmin, so park missing coordinates at infinity
+        i = int(np.argmin(np.where(np.isfinite(d), d, np.inf)))
+        if not np.isfinite(d[i]):
+            raise ValueError(
+                f"no site within {self._fmt_distance_(radius_m)} of "
+                f"({x}, {y}): every site has a missing coordinate")
+        if d[i] > radius_m:
+            raise ValueError(
+                f"no site within {self._fmt_distance_(radius_m)} of "
+                f"({x}, {y}); the nearest is {self._fmt_distance_(d[i])} away")
+        return self[i]
+
     @staticmethod
     def _check_radius_(radius_m):
         """A radius must be a positive, finite number of metres."""
@@ -624,6 +769,13 @@ class PointCollection:
             raise ValueError(
                 f"radius_m must be positive and finite, got {radius_m!r}")
 
+    @staticmethod
+    def _fmt_distance_(metres: float) -> str:
+        """Metres below a kilometre, kilometres above it."""
+        if metres < 1000:
+            return f"{metres:,.0f} m"
+        return f"{metres / 1000:,.1f} km"
+
     ## Display
     def _crs_name_(self) -> str:
         """Short human-readable CRS name for the repr."""
@@ -633,12 +785,12 @@ class PointCollection:
 
     def __repr__(self):
         span = (
-            f"{self._times[0]}..{self._times[-1]}"
-            if self.n_times > 0 else "no epochs"
+            f"{self._epochs[0]}..{self._epochs[-1]}"
+            if self.n_epochs > 0 else "no epochs"
         )
         err = "with errors" if self._errors is not None else "no errors"
         return (
-            f"<PointCollection {self.n_sites:,} sites x {self.n_times} times "
+            f"<PointCollection {self.n_sites:,} sites x {self.n_epochs} epochs "
             f"x {self.n_components} comp ({', '.join(self._components)}), "
             f"{span}, {err}, crs={self._crs_name_()}, "
             f"{len(self._site_attrs)} site attrs, "

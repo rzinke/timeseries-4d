@@ -18,16 +18,17 @@ class PointSeries:
     Attributes (read-only; the arrays can be edited in place)
     ---------------------------------------------------------
     coords : (3,) float64 (x, y, z), z NaN if unknown. x = lon/easting.
-    times  : (T,) datetime64[D], strictly increasing
+    epochs  : (T,) datetime64[D], strictly increasing
     values : (T, K) displacement
     errors : (T, K) | None
     components : tuple of K labels
     crs    : GeoProjection
-    attrs  : read-only mapping name -> 0-d value (a numpy scalar, dtype kept)
+    attrs  : read-only mapping name -> 0-d value (one value for the series)
+    epoch_attrs : read-only mapping name -> (T,) array (one value per epoch)
     """
 
-    def __init__(self, *, coords, times, values, components, crs,
-                 errors=None, attrs=None):
+    def __init__(self, *, coords, epochs, values, components, crs,
+                 errors=None, attrs=None, epoch_attrs=None):
         coords = np.asarray(coords, dtype=np.float64)
         if coords.shape == (2,):
             coords = np.append(coords, np.nan)
@@ -53,29 +54,43 @@ class PointSeries:
                     f"attribute {name!r} must be a single value per site, "
                     f"got shape {np.shape(v)}")
 
+        epoch_attrs = ({} if epoch_attrs is None
+                       else {k: np.asarray(v) for k, v in dict(epoch_attrs).items()})
+        n_epochs = len(np.asarray(epochs))
+        for name, arr in epoch_attrs.items():
+            if not isinstance(name, str) or name.strip() == "":
+                raise TypeError(
+                    f"epoch attribute names must be non-empty strings, "
+                    f"got {name!r}")
+            if arr.shape != (n_epochs,):
+                raise ValueError(
+                    f"epoch attribute {name!r} has shape {arr.shape}, "
+                    f"expected ({n_epochs},): one value per epoch")
+
         # One set of rules for both classes: build a throwaway one-site
         # collection from views of the same arrays. It checks shapes, time
         # order, labels and (for a geographic crs) lon/lat ranges, and raises
         # the same errors. Nothing is copied.
         probe = PointCollection(
-            coords=coords[None, :], times=times, values=values[None],
+            coords=coords[None, :], epochs=epochs, values=values[None],
             errors=None if errors is None else errors[None],
             components=components, crs=crs)
 
         self._coords = probe.coords[0]
-        self._times = probe.times
+        self._epochs = probe.epochs
         self._values = probe.values[0]
         self._errors = None if probe.errors is None else probe.errors[0]
         self._components = probe.components
         self._crs = probe.crs
         self._attrs = attrs
+        self._epoch_attrs = epoch_attrs
 
     ## Read-only attributes
     @property
     def coords(self): return self._coords
 
     @property
-    def times(self): return self._times
+    def epochs(self): return self._epochs
 
     @property
     def values(self): return self._values
@@ -94,9 +109,14 @@ class PointSeries:
         """Read-only mapping name -> value for this site."""
         return MappingProxyType(self._attrs)
 
+    @property
+    def epoch_attrs(self):
+        """Read-only mapping name -> (T,) array, one value per epoch."""
+        return MappingProxyType(self._epoch_attrs)
+
     ## Shape
     @property
-    def n_times(self) -> int:
+    def n_epochs(self) -> int:
         return self._values.shape[0]
 
     @property
@@ -120,12 +140,13 @@ class PointSeries:
 
     def __repr__(self):
         x, y, z = self._coords
-        span = (f"{self._times[0]}..{self._times[-1]}"
-                if self.n_times else "no epochs")
+        span = (f"{self._epochs[0]}..{self._epochs[-1]}"
+                if self.n_epochs else "no epochs")
         return (f"<PointSeries at ({x:.5g}, {y:.5g}, {z:.5g}), "
-                f"{self.n_times} times x {self.n_components} comp "
+                f"{self.n_epochs} epochs x {self.n_components} comp "
                 f"({', '.join(self._components)}), {span}, "
-                f"{len(self._attrs)} attrs>")
+                f"{len(self._attrs)} attrs, "
+                f"{len(self._epoch_attrs)} epoch attrs>")
 
 
 # end of file

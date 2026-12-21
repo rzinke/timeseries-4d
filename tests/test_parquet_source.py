@@ -31,7 +31,7 @@ def test_reads_no_data(make_parquet, monkeypatch):
 
 #### Shape and row groups
 def test_counts(src):
-    assert (src.n_sites, src.n_times, src.n_row_groups) == (5000, 8, 5)
+    assert (src.n_sites, src.n_epochs, src.n_row_groups) == (5000, 8, 5)
 
 
 def test_row_group_table(src):

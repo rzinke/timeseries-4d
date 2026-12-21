@@ -111,7 +111,7 @@ def test_select_everything(mock):
     assert isinstance(sel, Selection)
     assert (sel.n_sites, sel.n_epochs) == (5000, 8)
     assert sel.row_groups.tolist() == [0, 1, 2, 3, 4]
-    assert np.array_equal(sel.times, src.epochs)
+    assert np.array_equal(sel.epochs, src.epochs)
 
 
 def test_bbox_matches_a_brute_force_mask(mock):
@@ -148,7 +148,7 @@ def test_empty_area_inside_the_extent_is_allowed(mock):
     src, _ = mock
     sel = src.select(bbox=(10.7, 47.7, 10.7 + 1e-9, 47.7 + 1e-9))
     assert sel.n_sites == 0 and len(sel.row_groups) == 0
-    assert "0 of 5" in src.describe(sel)
+    assert "0 of 5" in src.describe_selection(sel)
 
 
 def test_bbox_that_misses_the_file_is_an_error(mock):
@@ -198,20 +198,20 @@ def test_bad_sites(mock, bad, exc):
 def test_start_and_stop_are_half_open(mock):
     src, _ = mock
     sel = src.select(start=src.epochs[2], stop=src.epochs[5])
-    assert sel.epochs.tolist() == [2, 3, 4]
-    assert np.array_equal(sel.times, src.epochs[2:5])
+    assert sel.epoch_indices.tolist() == [2, 3, 4]
+    assert np.array_equal(sel.epochs, src.epochs[2:5])
 
 
 def test_date_strings_of_different_precision(mock):
     src, _ = mock                                        # epochs run Jan..Apr 2018
-    assert src.select(start="2018-02").times[0] >= np.datetime64("2018-02-01")
-    assert src.select(stop="2018-02-01").times[-1] < np.datetime64("2018-02-01")
+    assert src.select(start="2018-02").epochs[0] >= np.datetime64("2018-02-01")
+    assert src.select(stop="2018-02-01").epochs[-1] < np.datetime64("2018-02-01")
 
 
 def test_every(mock):
     src, _ = mock
-    assert src.select(every=3).epochs.tolist() == [0, 3, 6]
-    assert src.select(start=src.epochs[1], every=2).epochs.tolist() == [1, 3, 5, 7]
+    assert src.select(every=3).epoch_indices.tolist() == [0, 3, 6]
+    assert src.select(start=src.epochs[1], every=2).epoch_indices.tolist() == [1, 3, 5, 7]
 
 
 @pytest.mark.parametrize("bad", [0, -1, 1.5, True, "2"])
@@ -249,7 +249,7 @@ def test_epoch_selection_alone_needs_no_data_and_no_coordinates(make_parquet, mo
 def test_selection_arrays_are_read_only(mock):
     src, _ = mock
     sel = src.select(bbox=(10.6, 47.7, 10.9, 48.0))
-    for arr in (sel.sites, sel.epochs, sel.times, sel.row_groups):
+    for arr in (sel.sites, sel.epochs, sel.epoch_indices, sel.row_groups):
         with pytest.raises(ValueError):
             arr[0] = arr[0]
     with pytest.raises(AttributeError):
@@ -263,11 +263,11 @@ def test_selection_remembers_its_source_and_has_a_repr(mock):
     assert "5,000 sites x 4 epochs" in repr(sel)
 
 
-#### describe(): the cost before the read
+#### describe_selection(): the cost before the read
 def test_describe_numbers(sorted_mock):
     src, _ = sorted_mock
     sel = src.select(bbox=(10.5, 47.5, 10.6, 48.5), every=2)      # 1 group, 4 epochs
-    text = src.describe(sel)
+    text = src.describe_selection(sel)
     assert f"{sel.n_sites:,} of 5,000 sites, 4 of 8 epochs" in text
     assert "1 of 5 touched" in text
     assert "decodes about 16 kB" in text                          # 1000 rows x 4 x 4 B
@@ -284,7 +284,7 @@ def test_empty_selection_repr_says_empty(mock):
 def test_empty_describe_says_nothing_to_read_and_quotes_the_extent(mock):
     src, _ = mock
     sel = src.select(bbox=(10.7, 47.7, 10.7 + 1e-9, 47.7 + 1e-9))   # builds coords
-    text = src.describe(sel)
+    text = src.describe_selection(sel)
     assert "nothing to read" in text and "no sites" in text
     assert "decodes about" not in text
     e = src.extent
@@ -295,7 +295,7 @@ def test_describing_an_empty_selection_does_not_build_the_coordinates(mock):
     src, _ = mock
     sel = src.select(sites=[])                           # needs no coordinates
     assert sel.n_sites == 0
-    text = src.describe(sel)
+    text = src.describe_selection(sel)
     assert "nothing to read" in text
     assert "extent" not in text                          # not known, not built
     assert "coords" not in src.__dict__                  # still not built
@@ -303,7 +303,7 @@ def test_describing_an_empty_selection_does_not_build_the_coordinates(mock):
 
 def test_non_empty_describe_has_no_note(mock):
     src, _ = mock
-    text = src.describe(src.select(bbox=(10.6, 47.7, 10.9, 48.0)))
+    text = src.describe_selection(src.select(bbox=(10.6, 47.7, 10.9, 48.0)))
     assert "NOTE" not in text and "EMPTY" not in repr(src.select())
 
 
