@@ -6,35 +6,54 @@ from ts4d import PointCollection
 
 class _FeetSRS:
     """A projected CRS measured in US survey feet, to test unit conversion."""
-    def IsGeographic(self): return 0
-    def GetName(self): return "NAD83 / Texas South (ftUS)"
-    def GetLinearUnits(self): return 0.3048006096012192
+
+    def IsGeographic(self):
+        return 0
+
+    def GetName(self):
+        return "NAD83 / Texas South (ftUS)"
+
+    def GetLinearUnits(self):
+        return 0.3048006096012192
 
 
 class _FeetCRS:
-    def __init__(self): self.srs = _FeetSRS()
-    def to_wkt(self): return "feet"
+    def __init__(self):
+        self.srs = _FeetSRS()
+
+    def to_wkt(self):
+        return "feet"
 
 
 @pytest.fixture
 def grid(epochs, utm32):
     """A 5 x 5 grid of sites 100 m apart, in a projected CRS."""
-    xs, ys = np.meshgrid(np.arange(5) * 100.0 + 500_000,
-                         np.arange(5) * 100.0 + 5_000_000)
+    xs, ys = np.meshgrid(
+        np.arange(5) * 100.0 + 500_000, np.arange(5) * 100.0 + 5_000_000
+    )
     x, y = xs.ravel(), ys.ravel()
     return PointCollection.from_xy(
-        x=x, y=y, epochs=epochs, values=np.zeros((25, len(epochs))),
-        components=("LOS",), crs=utm32,
-        site_attrs={"flag": np.arange(25, dtype=np.uint8)})
+        x=x,
+        y=y,
+        epochs=epochs,
+        values=np.zeros((25, len(epochs))),
+        components=("LOS",),
+        crs=utm32,
+        site_attrs={"flag": np.arange(25, dtype=np.uint8)},
+    )
 
 
 @pytest.fixture
 def geo(epochs, wgs84):
     """Three sites: the origin, one 1 deg east, one 1 deg north, at 38 N."""
     return PointCollection.from_lonlat(
-        lon=np.array([21.0, 22.0, 21.0]), lat=np.array([38.0, 38.0, 39.0]),
-        epochs=epochs, values=np.zeros((3, len(epochs))),
-        components=("LOS",), crs=wgs84)
+        lon=np.array([21.0, 22.0, 21.0]),
+        lat=np.array([38.0, 38.0, 39.0]),
+        epochs=epochs,
+        values=np.zeros((3, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
 
 
 #### Distances
@@ -51,23 +70,30 @@ def test_geographic_longitude_is_scaled_by_cos_latitude(geo):
     # One degree of longitude at 38 N is about 87.8 km, one of latitude 111 km
     assert d[1] == pytest.approx(87_831, rel=1e-3)
     assert d[2] == pytest.approx(110_996, rel=1e-3)
-    assert d[1] < d[2]                       # the point due east is closer
+    assert d[1] < d[2]  # the point due east is closer
 
 
 def test_degrees_near_the_antimeridian_take_the_short_way(epochs, wgs84):
     pc = PointCollection.from_lonlat(
-        lon=np.array([179.5, -179.5]), lat=np.array([0.0, 0.0]),
-        epochs=epochs, values=np.zeros((2, len(epochs))),
-        components=("LOS",), crs=wgs84)
+        lon=np.array([179.5, -179.5]),
+        lat=np.array([0.0, 0.0]),
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
     d = pc.distances_to(x=179.9, y=0.0)
-    assert d[1] < 80_000                     # 0.6 deg, not 359.4 deg
+    assert d[1] < 80_000  # 0.6 deg, not 359.4 deg
 
 
 def test_missing_coordinates_give_nan(epochs, wgs84):
     pc = PointCollection(
         coords=np.array([[21.0, 38.0, np.nan], [np.nan, np.nan, np.nan]]),
-        epochs=epochs, values=np.zeros((2, len(epochs))),
-        components=("LOS",), crs=wgs84)
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
     d = pc.distances_to(x=21.0, y=38.0)
     assert d[0] == pytest.approx(0.0) and np.isnan(d[1])
 
@@ -75,8 +101,13 @@ def test_missing_coordinates_give_nan(epochs, wgs84):
 def test_projected_units_are_converted_to_metres(epochs):
     crs = _FeetCRS()
     pc = PointCollection.from_xy(
-        x=np.array([0.0, 1000.0]), y=np.zeros(2), epochs=epochs,
-        values=np.zeros((2, len(epochs))), components=("LOS",), crs=crs)
+        x=np.array([0.0, 1000.0]),
+        y=np.zeros(2),
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=crs,
+    )
     assert pc.distances_to(x=0.0, y=0.0)[1] == pytest.approx(304.8, rel=1e-4)
 
 
@@ -101,16 +132,23 @@ def test_within_can_be_empty(grid):
 def test_within_excludes_missing_coordinates(epochs, wgs84):
     pc = PointCollection(
         coords=np.array([[21.0, 38.0, np.nan], [np.nan, np.nan, np.nan]]),
-        epochs=epochs, values=np.zeros((2, len(epochs))),
-        components=("LOS",), crs=wgs84)
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
     assert pc.within(x=21.0, y=38.0, radius_m=1000).n_sites == 1
 
 
 #### Undefined CRS
 def _undefined(epochs, crs, x, y):
     return PointCollection(
-        coords=np.column_stack([x, y]), epochs=epochs,
-        values=np.zeros((len(x), len(epochs))), components=("LOS",), crs=crs)
+        coords=np.column_stack([x, y]),
+        epochs=epochs,
+        values=np.zeros((len(x), len(epochs))),
+        components=("LOS",),
+        crs=crs,
+    )
 
 
 def test_undefined_crs_assumes_metres(epochs, undefined_crs):
@@ -118,7 +156,9 @@ def test_undefined_crs_assumes_metres(epochs, undefined_crs):
     assert pc.distances_to(x=500_000, y=5_000_000)[1] == pytest.approx(100.0)
 
 
-def test_undefined_crs_refuses_when_coordinates_look_like_degrees(epochs, undefined_crs):
+def test_undefined_crs_refuses_when_coordinates_look_like_degrees(
+    epochs, undefined_crs
+):
     pc = _undefined(epochs, undefined_crs, [21.0, 22.0], [38.0, 38.0])
     with pytest.raises(ValueError, match="probably degrees rather than metres"):
         pc.distances_to(x=21.0, y=38.0)
@@ -171,12 +211,13 @@ def test_radius_is_required(grid):
 
 def test_an_impossible_query_latitude_is_caught(geo):
     with pytest.raises(ValueError, match="Were longitude and latitude swapped"):
-        geo.within(x=38.0, y=121.0, radius_m=1000)      # swapped, out of range
+        geo.within(x=38.0, y=121.0, radius_m=1000)  # swapped, out of range
 
 
 #### nearest
 def test_nearest_returns_a_point_series(grid):
     from ts4d import PointSeries
+
     s = grid.nearest(x=500_010, y=5_000_010, radius_m=100)
     assert isinstance(s, PointSeries)
     assert np.allclose(s.coords[:2], [500_000, 5_000_000])
@@ -207,15 +248,22 @@ def test_nearest_ties_go_to_the_lowest_index(grid):
 def test_nearest_ignores_sites_without_coordinates(epochs, wgs84):
     pc = PointCollection(
         coords=np.array([[np.nan, np.nan, np.nan], [21.0, 38.0, np.nan]]),
-        epochs=epochs, values=np.zeros((2, len(epochs))),
-        components=("LOS",), crs=wgs84)
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
     assert np.allclose(pc.nearest(x=21.0, y=38.0, radius_m=10).coords[:2], [21.0, 38.0])
 
 
 def test_nearest_when_every_coordinate_is_missing(epochs, wgs84):
     pc = PointCollection(
-        coords=np.full((2, 3), np.nan), epochs=epochs,
-        values=np.zeros((2, len(epochs))), components=("LOS",), crs=wgs84)
+        coords=np.full((2, 3), np.nan),
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=wgs84,
+    )
     with pytest.raises(ValueError, match="every site has a missing coordinate"):
         pc.nearest(x=21.0, y=38.0, radius_m=10)
 
@@ -238,8 +286,15 @@ def test_nearest_checks_its_radius_like_within(grid):
 
 def test_nearest_honours_the_undefined_crs_guard(epochs, undefined_crs):
     pc = PointCollection(
-        coords=np.column_stack([[21.0, 22.0], [38.0, 38.0]]), epochs=epochs,
-        values=np.zeros((2, len(epochs))), components=("LOS",), crs=undefined_crs)
+        coords=np.column_stack([[21.0, 22.0], [38.0, 38.0]]),
+        epochs=epochs,
+        values=np.zeros((2, len(epochs))),
+        components=("LOS",),
+        crs=undefined_crs,
+    )
     with pytest.raises(ValueError, match="probably degrees rather than metres"):
         pc.nearest(x=21.0, y=38.0, radius_m=500)
     assert pc.nearest(x=21.0, y=38.0, radius_m=500, units="deg") is not None
+
+
+# end of file

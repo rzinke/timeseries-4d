@@ -27,7 +27,7 @@ def _decode_chunk(chunk):
 
     _, off_buf, val_buf = chunk.buffers()
     off_dtype = np.int64 if pa.types.is_large_binary(chunk.type) else np.int32
-    offs = np.frombuffer(off_buf, dtype=off_dtype)[chunk.offset: chunk.offset + n + 1]
+    offs = np.frombuffer(off_buf, dtype=off_dtype)[chunk.offset : chunk.offset + n + 1]
     lengths = np.diff(offs)
 
     size = int(lengths[0])
@@ -46,7 +46,7 @@ def _decode_chunk(chunk):
     little = bool(raw[0, 0])
 
     # Coordinates start at byte 5; copy() because the view is not 8-byte aligned.
-    coords = raw[:, 5:5 + 8 * ndim].copy().view(np.dtype("<f8" if little else ">f8"))
+    coords = raw[:, 5 : 5 + 8 * ndim].copy().view(np.dtype("<f8" if little else ">f8"))
     return coords.astype(np.float64, copy=False)
 
 
@@ -57,3 +57,6 @@ def points_to_array(column):
     if not parts:
         return np.empty((0, 2))
     return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
+
+# end of file

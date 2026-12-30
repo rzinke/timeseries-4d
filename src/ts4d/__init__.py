@@ -6,7 +6,11 @@ pyarrow and is not imported here.
 """
 
 from .collection import PointCollection
+from .grid import Grid
 from .series import PointSeries
 
-__all__ = ["PointCollection", "PointSeries"]
-__version__ = "0.5.0"
+__all__ = ["Grid", "PointCollection", "PointSeries"]
+__version__ = "0.27.0"
+
+
+# end of file

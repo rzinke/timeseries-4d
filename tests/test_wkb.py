@@ -41,16 +41,18 @@ def test_3d_points(xy, rng):
 
 def test_big_endian(xy):
     x, y = xy
-    arr = pa.array([wkb_point(a, b, big_endian=True) for a, b in zip(x, y)],
-                   type=pa.binary())
+    arr = pa.array(
+        [wkb_point(a, b, big_endian=True) for a, b in zip(x, y)], type=pa.binary()
+    )
     assert np.array_equal(points_to_array(arr)[:, 0], x)
 
 
 def test_chunked_array(xy):
     x, y = xy
     blobs = [wkb_point(a, b) for a, b in zip(x, y)]
-    chunked = pa.chunked_array([pa.array(blobs[:200], pa.binary()),
-                                pa.array(blobs[200:], pa.binary())])
+    chunked = pa.chunked_array(
+        [pa.array(blobs[:200], pa.binary()), pa.array(blobs[200:], pa.binary())]
+    )
     out = points_to_array(chunked)
     assert np.array_equal(out[:, 0], x) and np.array_equal(out[:, 1], y)
 
@@ -83,3 +85,6 @@ def test_non_point_records_rejected():
     arr = pa.array([wkb_point(1, 2), wkb_point(1, 2, 3)], pa.binary())  # 21 vs 29
     with pytest.raises(ValueError, match="uniform WKB points"):
         points_to_array(arr)
+
+
+# end of file

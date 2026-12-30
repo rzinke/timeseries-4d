@@ -5,9 +5,13 @@ Usually obtained as `pc[17]` from a PointCollection (always a copy), but it
 can also be built directly with keyword arguments.
 """
 
-from types import MappingProxyType
+from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 import numpy as np
+
+from .protocols import ArrayLike, CRSLike, EpochLike
 
 from .collection import PointCollection
 
@@ -24,57 +28,86 @@ class PointSeries:
     components : tuple of K labels
     crs    : GeoProjection
     attrs  : read-only mapping name -> 0-d value (one value for the series)
-    epoch_attrs : read-only mapping name -> (T,) array (one value per epoch)
+    epoch_attrs : read-only mapping name -> (T,) or (T, K) array, aligned
+                  with the epoch axis of `values`
     """
 
-    def __init__(self, *, coords, epochs, values, components, crs,
-                 errors=None, attrs=None, epoch_attrs=None):
-        coords = np.asarray(coords, dtype=np.float64)
-        if coords.shape == (2,):
-            coords = np.append(coords, np.nan)
-        if coords.shape != (3,):
-            raise ValueError(
-                f"coords must have shape (2,) or (3,), got {coords.shape}")
+    def __init__(
+        self,
+        *,
+        coords: ArrayLike,
+        epochs: ArrayLike,
+        values: ArrayLike,
+        components: Sequence[str],
+        crs: CRSLike,
+        errors: ArrayLike | None = None,
+        attrs: Mapping[str, object] | None = None,
+        epoch_attrs: Mapping[str, ArrayLike] | None = None,
+    ) -> None:
+        # Arrays get their own names rather than rebinding the arguments: a
+        # parameter that changes type halfway through a function is harder to
+        # read and impossible for a type checker to follow.
+        xyz = np.asarray(coords, dtype=np.float64)
+        if xyz.shape == (2,):
+            xyz = np.append(xyz, np.nan)
+        if xyz.shape != (3,):
+            raise ValueError(f"coords must have shape (2,) or (3,), got {xyz.shape}")
 
-        values = np.asarray(values)
-        if values.ndim == 1:                        # (T,) means K = 1
-            values = values[:, None]
-        if values.ndim != 2:
-            raise ValueError(
-                f"values must have shape (T,) or (T, K), got {values.shape}")
+        vals = np.asarray(values)
+        if vals.ndim == 1:  # (T,) means K = 1
+            vals = vals[:, None]
+        if vals.ndim != 2:
+            raise ValueError(f"values must have shape (T,) or (T, K), got {vals.shape}")
+
+        errs = None
         if errors is not None:
-            errors = np.asarray(errors)
-            if errors.ndim == 1:
-                errors = errors[:, None]
+            errs = np.asarray(errors)
+            if errs.ndim == 1:
+                errs = errs[:, None]
 
-        attrs = {} if attrs is None else {k: np.asarray(v)[()] for k, v in dict(attrs).items()}
-        for name, v in attrs.items():
-            if np.ndim(v) != 0:
+        scalars = (
+            {}
+            if attrs is None
+            else {k: np.asarray(v)[()] for k, v in dict(attrs).items()}
+        )
+        for name, value in scalars.items():
+            if np.ndim(value) != 0:
                 raise ValueError(
                     f"attribute {name!r} must be a single value per site, "
-                    f"got shape {np.shape(v)}")
+                    f"got shape {np.shape(value)}"
+                )
 
-        epoch_attrs = ({} if epoch_attrs is None
-                       else {k: np.asarray(v) for k, v in dict(epoch_attrs).items()})
+        per_epoch = (
+            {}
+            if epoch_attrs is None
+            else {k: np.asarray(v) for k, v in dict(epoch_attrs).items()}
+        )
         n_epochs = len(np.asarray(epochs))
-        for name, arr in epoch_attrs.items():
+        n_comp = vals.shape[1]
+        for name, arr in per_epoch.items():
             if not isinstance(name, str) or name.strip() == "":
                 raise TypeError(
-                    f"epoch attribute names must be non-empty strings, "
-                    f"got {name!r}")
-            if arr.shape != (n_epochs,):
+                    f"epoch attribute names must be non-empty strings, " f"got {name!r}"
+                )
+            if arr.shape not in ((n_epochs,), (n_epochs, n_comp)):
                 raise ValueError(
                     f"epoch attribute {name!r} has shape {arr.shape}, "
-                    f"expected ({n_epochs},): one value per epoch")
+                    f"expected ({n_epochs},) or ({n_epochs}, {n_comp}): it "
+                    f"must align with the epoch axis of values"
+                )
 
         # One set of rules for both classes: build a throwaway one-site
         # collection from views of the same arrays. It checks shapes, time
         # order, labels and (for a geographic crs) lon/lat ranges, and raises
         # the same errors. Nothing is copied.
         probe = PointCollection(
-            coords=coords[None, :], epochs=epochs, values=values[None],
-            errors=None if errors is None else errors[None],
-            components=components, crs=crs)
+            coords=xyz[None, :],
+            epochs=epochs,
+            values=vals[None],
+            errors=None if errs is None else errs[None],
+            components=components,
+            crs=crs,
+        )
 
         self._coords = probe.coords[0]
         self._epochs = probe.epochs
@@ -82,35 +115,45 @@ class PointSeries:
         self._errors = None if probe.errors is None else probe.errors[0]
         self._components = probe.components
         self._crs = probe.crs
-        self._attrs = attrs
-        self._epoch_attrs = epoch_attrs
+        self._attrs = scalars
+        self._epoch_attrs = per_epoch
 
     ## Read-only attributes
     @property
-    def coords(self): return self._coords
+    def coords(self) -> np.ndarray:
+        """Position, (3,), as a read-only view: a site's position is its
+        identity. `values` and `errors` stay editable in place."""
+        view = self._coords.view()
+        view.flags.writeable = False
+        return view
 
     @property
-    def epochs(self): return self._epochs
+    def epochs(self) -> np.ndarray:
+        return self._epochs
 
     @property
-    def values(self): return self._values
+    def values(self) -> np.ndarray:
+        return self._values
 
     @property
-    def errors(self): return self._errors
+    def errors(self) -> np.ndarray | None:
+        return self._errors
 
     @property
-    def components(self): return self._components
+    def components(self) -> tuple[str, ...]:
+        return self._components
 
     @property
-    def crs(self): return self._crs
+    def crs(self) -> CRSLike:
+        return self._crs
 
     @property
-    def attrs(self):
+    def attrs(self) -> Mapping[str, np.ndarray]:
         """Read-only mapping name -> value for this site."""
         return MappingProxyType(self._attrs)
 
     @property
-    def epoch_attrs(self):
+    def epoch_attrs(self) -> Mapping[str, np.ndarray]:
         """Read-only mapping name -> (T,) array, one value per epoch."""
         return MappingProxyType(self._epoch_attrs)
 
@@ -124,13 +167,55 @@ class PointSeries:
         return self._values.shape[1]
 
     @property
-    def shape(self) -> tuple:
+    def shape(self) -> tuple[int, int]:
         return self._values.shape
 
+    ## Coordinate accessors
+    @property
+    def x(self) -> float:
+        """Easting or longitude."""
+        return self._coords[0]
+
+    @property
+    def y(self) -> float:
+        """Northing or latitude."""
+        return self._coords[1]
+
+    @property
+    def z(self) -> float:
+        """Height, NaN where unknown."""
+        return self._coords[2]
+
+    @property
+    def crs_kind(self) -> str:
+        """'geographic', 'projected' or 'undefined': what x and y mean."""
+        from .collection import PointCollection
+
+        return PointCollection._crs_kind_(self._crs)
+
+    def epoch_index(self, epoch: EpochLike) -> int:
+        """Position of an epoch on the time axis. Errors if it is absent."""
+        wanted = np.datetime64(epoch, "D")
+        i = int(np.searchsorted(self._epochs, wanted))
+        if i >= self.n_epochs or self._epochs[i] != wanted:
+            raise ValueError(
+                f"epoch {wanted} is not in this series, which holds "
+                f"{self.n_epochs} epochs over {self._epochs[0]} .. "
+                f"{self._epochs[-1]}"
+            )
+        return i
+
     def component_index(self, name: str) -> int:
+        """Position of a component on the last axis. Errors if it is absent.
+
+        Same exception and wording as PointCollection's, so code that
+        handles either class can catch one thing.
+        """
         if name not in self._components:
-            raise KeyError(
-                f"no component {name!r}; available: {self._components}")
+            raise ValueError(
+                f"component '{name}' not present. "
+                f"Use one of {', '.join(self._components)}"
+            )
         return self._components.index(name)
 
     def get_component(self, name: str, view: bool = False) -> np.ndarray:
@@ -138,15 +223,32 @@ class PointSeries:
         arr = self._values[:, self.component_index(name)]
         return arr if view else arr.copy()
 
+    def get_error(self, name: str, view: bool = False) -> np.ndarray:
+        """One component's uncertainty as a (T,) array: a copy unless view.
+
+        The counterpart to `get_component`. Raises when the series has no
+        errors, rather than returning None for the caller to trip over.
+        """
+        if self._errors is None:
+            raise ValueError(
+                "this series has no errors. They are set by the constructor, "
+                "or produced by a reduction such as reduce_sites"
+            )
+        arr = self._errors[:, self.component_index(name)]
+        return arr if view else arr.copy()
+
     def __repr__(self):
         x, y, z = self._coords
-        span = (f"{self._epochs[0]}..{self._epochs[-1]}"
-                if self.n_epochs else "no epochs")
-        return (f"<PointSeries at ({x:.5g}, {y:.5g}, {z:.5g}), "
-                f"{self.n_epochs} epochs x {self.n_components} comp "
-                f"({', '.join(self._components)}), {span}, "
-                f"{len(self._attrs)} attrs, "
-                f"{len(self._epoch_attrs)} epoch attrs>")
+        span = (
+            f"{self._epochs[0]}..{self._epochs[-1]}" if self.n_epochs else "no epochs"
+        )
+        return (
+            f"<PointSeries at ({x:.5g}, {y:.5g}, {z:.5g}), "
+            f"{self.n_epochs} epochs x {self.n_components} comp "
+            f"({', '.join(self._components)}), {span}, "
+            f"{len(self._attrs)} attrs, "
+            f"{len(self._epoch_attrs)} epoch attrs>"
+        )
 
 
 # end of file

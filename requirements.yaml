@@ -9,3 +9,5 @@ dependencies:
   - matplotlib
   - gdal
   - pytest
+  - mypy
+  - black
