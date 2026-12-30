@@ -13,6 +13,695 @@ Check which version you are actually running with:
 import ts4d; print(ts4d.__version__, ts4d.__file__)
 ```
 
+## [0.27.0] - 2026-12-30
+
+### Removed
+
+- `fit_trajectory_scan` and `TrajectoryScan`. Fitting a relaxation whose tau
+  is unknown now has one way to do it: two `Relaxation` terms on the onset
+  with tau that bracket the range, as MintPy writes it. The grid search was
+  a second way to the same end, and a worse one -- it snapped tau to a grid,
+  it cost one linear fit per candidate, and its per-site tau map was mostly
+  noise wherever the misfit curve was flat.
+
+- With the scan gone, `Trajectory` holds one model again, as it did before
+  0.25.0: `models`, `n_models` and `model_index` are replaced by `model`,
+  which no longer raises, and `evaluate` builds one design matrix for every
+  site. The multi-model machinery existed only because a scan left sites
+  fitted at different shapes.
+
+### Changed
+
+- Corrected the claim, in `Relaxation`'s docstring and the tutorial, that the
+  two amplitudes of a bracket "mean little apart" and that the pair is not a
+  way to measure tau. Measured: the ratio B/(A+B) runs monotonically from 0
+  to 1 as the true tau goes from the first value to the second, so the pair
+  carries the time constant. On a 20 mm signal with 0.5 mm noise, inverting
+  that ratio recovered tau to within about 8 days, the same spread as fitting
+  tau directly on the same realisations -- it is the same information. The
+  amplitudes are individually poorly determined; their ratio is not.
+
+## [0.26.0] - 2026-12-30
+
+### Changed
+
+- A `Relaxation` now names its parameter after its kind, its date *and* its
+  tau -- `log_20181026_t60` rather than `log_20181026` -- so two relaxations
+  on one onset with different tau are distinct terms. Before, they collided
+  and `TrajectoryModel`'s uniqueness check rejected a legitimate model: the
+  one MintPy writes as `--exp 20181026 60 120`, where two fixed tau bracket
+  an unknown one and the linear amplitudes blend them. Two with the *same*
+  tau on one onset really are collinear and still raise.
+
+  The pair reaches decay shapes neither member has. Against data whose true
+  tau is 85 days, a 60/120 bracket leaves 0.02 % of peak RMS misfit where
+  either alone leaves 0.36 %. It is an approximation and not an identity: a
+  sum of exponentials with distinct rates cannot equal an exponential of a
+  third rate, and in 60-digit arithmetic the residual does not fall with
+  finer sampling. Close between the two values, no better than one tau
+  outside them.
+
+- `Relaxation` takes `name=` to override that, as `Sinusoid` does. This is
+  required when scanning tau, since otherwise the parameter is renamed at
+  every candidate; `fit_trajectory_scan`'s error now says so and gives the
+  call to write.
+
+## [0.25.0] - 2026-12-29
+
+### Added
+
+- `fit_trajectory_scan(collection, model_for=, candidates=, ...)` ->
+  `TrajectoryScan`: fits a model whose shape depends on one parameter --
+  a relaxation time, a period, an unknown step date -- at every candidate
+  value and keeps each site's best.
+
+  This is what the terms taking their shape parameters as arguments buys. For
+  a model linear in every parameter but one, the linear parameters are exact
+  at any candidate value of the odd one out, so the search runs over that one
+  alone: C linear fits rather than a nonlinear optimisation per site, with no
+  initial guess to supply, no convergence to fail and no local minimum to
+  settle into. 200,000 sites at 16 candidates takes 28 s.
+
+  `best` (N, K) is the candidate each site chose, `misfit` (N, C, K) the whole
+  curve, and `resolution()` the drop in misfit from worst candidate to best as
+  a fraction of the worst. That last one is the point: on synthetic sites with
+  a real 45-day relaxation it reads 0.96 and the chosen tau clusters at 41-50
+  days; with no relaxation present it reads 0.005 and the chosen tau sprawls
+  across the whole grid. `best` means nothing without it.
+
+  `model_for` must return the same parameter names at every candidate, which
+  is checked. The grid is the whole search -- no refinement step, so the
+  answer is only as fine as `candidates`.
+
+- `Trajectory` carries the shape each site was fitted with: `models`, the
+  distinct models at least one site chose, and `model_index` (N, K) saying
+  which site used which. An ordinary fit holds one and the index is all
+  zeros. `evaluate` groups by it and builds one design matrix per model
+  actually used, so a scanned fit reconstructs itself with no help.
+
+  The models are held rather than the callable that built them so a
+  `Trajectory` stays picklable -- a fit can be saved or handed to
+  multiprocessing, which storing `model_for` would have broken for any
+  `lambda`. Only the models some site chose are kept: a 25-candidate scan
+  typically holds a handful.
+
+  `model` is for the single-model case and raises when a fit holds several,
+  rather than quietly returning one of them; `n_models` says which case you
+  are in. `amplitude` and `phase` look up the period per model and gather it
+  per site, so a scan over a *period* works too.
+
+  `TrajectoryScan.evaluate` remains as a delegate to the trajectory's own.
+
+- `ts4d.trajectories`: fitting a shape in time to every site at once.
+
+  `TrajectoryModel` is a sum of terms -- `Polynomial`, `Sinusoid`, `Step`,
+  `Relaxation` -- and each term declares its own parameter names and builds
+  its own columns. Nothing assembles a design matrix by hand, and no two
+  objects hold a list of names that could drift apart, so there is nothing to
+  cross-check: the design matrix and the coefficients cannot disagree about
+  which column is the sine, because the same object produced both. A term is
+  anything with `names` and `columns(years)`, so custom shapes drop in.
+
+- `PointCollection.fit_trajectory(model=, reference_epoch=, min_epochs=)` ->
+  `Trajectory`, carrying `values` (N, P, K), the full `covariance`
+  (N, P, P, K), `chi2_reduced` and `n_epochs`. `get(name)` and
+  `get_error(name)` return plain numpy shaped for `to_grid`, with the same
+  raise-on-missing wording as `get_component`. 200,000 sites x 197 epochs x 4
+  parameters fits in 1.3 s.
+
+  Per-site normal equations are accumulated in one pass with missing samples
+  carrying zero weight, so gaps need no filling and no site is dropped for
+  having them. A gappy site's parameters agree with a plain `lstsq` on its
+  finite samples to one part in 1e9.
+
+  Weighted by `errors` where the collection has them, with the same
+  convention as `fit_ramp`: the covariance is the errors' own, inflated by
+  the reduced chi-squared where that exceeds one. Unweighted the residuals
+  set the scale and `chi2_reduced` is NaN. A test pins this by checking the
+  reported error against the actual scatter over 3,000 realizations, and
+  another by understating the errors tenfold and confirming the inflation
+  recovers the right number.
+
+- `Trajectory.amplitude(name)` and `Trajectory.phase(name)` for a seasonal
+  term, propagated through the *off-diagonal* covariance rather than the two
+  separate errors. This is what the full covariance is kept for. `phase` is
+  in days from the reference epoch and wraps over one period, so it must not
+  be averaged arithmetically; the tutorial shows the circular mean.
+
+- `Trajectory.evaluate(epochs)` -> (N, T, K) at any epochs, for drawing a
+  fitted curve through the data.
+
+### Notes
+
+- Every term here is nonlinear in *time* and linear in its *parameters*: the
+  column for a relaxation is log(1 + dt/tau), but tau, the step dates and the
+  periods are given rather than solved for, so the fit stays an ordinary
+  linear least squares. Solving for a shape parameter profiles the linear
+  parameters out and searches over tau alone; that belongs on top of this
+  module, not inside it.
+
+- A site with too few epochs, or whose normal equations are singular -- a
+  step dated after the last epoch, say -- comes back NaN rather than raising.
+  One unfittable site should not sink a scene of 200,000.
+
+## [0.24.0] - 2026-12-29
+
+### Changed
+
+- `sample_along` takes `vertices=` in place of `start=` and `end=`, so one
+  call covers a straight profile and a polyline that bends. Two corners is a
+  line; more is a polyline, with distance measured along it rather than as
+  the crow flies.
+
+  Every site is projected onto its *nearest* point on the polyline, and its
+  along-track distance is that point's arc length from the first vertex.
+  Sampling each segment separately and concatenating the results, which is
+  the obvious way to extend a straight profile, gets the bends wrong: a site
+  near an interior vertex falls inside the swath of both segments and is
+  counted twice on the inside of a bend, while the outside of the bend
+  leaves a wedge that neither segment claims. Projecting gives every site
+  exactly one place on the line, and a test asserts the counts add up to the
+  collection across a right-angle bend.
+
+### Added
+
+- `ts4d.io.shapefile.read_polyline(path, feature=, part=)`: one line feature
+  from any vector file OGR opens, as a `Polyline` of `vertices`, `crs_wkt`
+  and `n_features`. The vertices go straight into `sample_along`.
+
+  `crs_wkt` is there to be compared against `pc.crs.to_wkt()`, since a line
+  stored in UTM read against lon/lat data gives a profile through the wrong
+  place with nothing to signal it. `n_features` is there because files
+  usually hold more than one line.
+
+  GDAL is imported inside the reader, so importing the module costs nothing.
+  The geometry handling is factored out of the file opening and is tested
+  against a stand-in for OGR's interface, so multi-part lines, 3D lines and
+  a polygon passed by mistake are all covered without GDAL installed.
+
+## [0.23.0] - 2026-12-29
+
+### Added
+
+- `tools/make_synthetic_gnss.py`: a synthetic GNSS network over the same
+  ground as the synthetic PS dataset, so the tutorial's reference tie runs
+  on real data instead of a `gnss = ...` placeholder.
+
+  Every signal is evaluated from `make_synthetic_ps.py` rather than
+  reimplemented, so the two datasets cannot drift apart: the same Mogi
+  source, the same subsidence bowl, the same regional gradient. What differs
+  is what differs between the sensors — daily sampling rather than every
+  twelve days, so the two have to be aligned with `at_epochs`; no
+  atmospheric screen, since GNSS processing estimates the troposphere; no
+  arbitrary datum, since GNSS sits in a global frame and an InSAR stack does
+  not; and real formal errors, so `fit_ramp` has something to weight with.
+
+  `make_gnss()` builds the arrays, the CLI writes an `.npz`, and
+  `load_gnss(path, crs=)` reads it back as a `PointCollection`.
+  `--error-optimism` divides the reported errors without touching the
+  noise, which reproduces the way real GNSS formal errors understate
+  time-correlated scatter and makes the reduced chi-squared climb
+  accordingly.
+
+- `tests/test_synthetic_gnss.py`, and `tests/conftest.py` now puts `tools/`
+  on the path, since the tutorial leans on what is in there.
+
+### Notes
+
+- End to end on the full synthetic scene, the tie brings the InSAR onto the
+  GNSS: the RMS of insar minus gnss at the stations falls from 8.41 mm to
+  2.95 mm, with a median reduced chi-squared of 0.82. The residual is the
+  curvature of the per-epoch atmospheric screen, which a plane cannot
+  remove.
+
+## [0.22.0] - 2026-12-29
+
+### Changed
+
+- The whole of `src`, `tests` and `tools` is formatted with `black` at its
+  default 88 columns, with `target-version = ["py310"]` to match
+  `requires-python`. `black` joins `mypy` in the `dev` group, in
+  `requirements.yaml`, and in a test that runs `--check`.
+
+  Two consequences worth knowing. Inline comments that were aligned into a
+  column are now two spaces after the code, which black does not negotiate
+  over. And black's magic trailing comma explodes call sites one argument
+  per line wherever a trailing comma is present, not only signatures, which
+  makes the source taller but reads the way the signatures already did.
+
+### Notes
+
+- `line-length` and `target-version` are recorded in `pyproject.toml`
+  rather than tuned. Black's point is that nobody argues about formatting,
+  and arguing about its settings is the same argument one level down.
+
+## [0.21.0] - 2026-12-29
+
+### Added
+
+- Type annotations across the public API, and `ts4d.protocols` holding what
+  they are written against.
+
+  The `Literal` aliases are the point: `Estimator`, `ErrorKind`,
+  `SpatialUnits` and `RampOrder` put the valid option strings in the
+  signature, where an editor offers them as you type, instead of in a
+  docstring you have to go and find. `EpochLike` deliberately excludes
+  integers even though `np.datetime64` accepts them, so `epoch=2` is now
+  refused by a checker as well as at runtime.
+
+  `CRSLike` and `SpatialReferenceLike` are runtime-checkable Protocols
+  stating the duck-typed CRS contract -- `srs`, `IsGeographic`, `GetName`,
+  `to_wkt`, with `GetLinearUnits` optional -- which until now existed only
+  in prose and had to be reconstructed from memory for every test stand-in.
+
+- `mypy` configuration in `pyproject.toml`, in the `dev` dependency group
+  and in `requirements.yaml`, and a test that runs it. Annotations nobody
+  checks decay into comments that lie.
+
+### Changed
+
+- Signatures longer than a line are written one parameter per line.
+- `PointCollection.__getitem__` has `@overload`s, so an integer key is known
+  to give a `PointSeries` and a mask or slice a `PointCollection`. The
+  checker found this: `within` and `nearest` could not otherwise prove their
+  own return types.
+- `PointSeries.__init__` no longer rebinds its parameters to arrays of a
+  different type; the arrays get their own names. `ParquetSource.read`
+  spells out the three constructor calls rather than unpacking a shared
+  `**kwargs`, which could not be checked.
+
+### Notes
+
+- Shapes and dtypes stay in docstrings. `np.ndarray` carries neither, and
+  `NDArray[np.float64]` carries only the dtype, so the part that actually
+  matters -- that `coords` is (N, 3) -- has nowhere to live in the type
+  system.
+- mypy is not pinned to Python 3.10: NumPy's own stubs use 3.12 syntax and
+  fail to parse under an older target. Runtime support for 3.10 rests on
+  `requires-python` and `from __future__ import annotations`.
+
+## [0.20.0] - 2026-12-29
+
+### Changed
+
+- Every `.py` file in `src`, `tools` and `tests` now ends with
+  `# end of file`, which four of them already did. A test checks it, since a
+  convention nobody checks is a convention that drifts.
+
+## [0.19.0] - 2026-12-28
+
+### Changed
+
+- `ts4d.reference` is now `ts4d.referencing`, so
+  `from ts4d.referencing import fit_ramp`.
+
+  Modules here are named for the type they hold -- `collection` for
+  `PointCollection`, `series` for `PointSeries`, `grid` for `Grid` -- so a
+  file is findable from a class name. `reference` broke that by promising a
+  `Reference` it does not define: it holds `fit_ramp`, an operation, with
+  `Ramp` as the by-product. A gerund says that, and leaves room for the
+  other referencing operations that belong beside it.
+
+  `grid.py` keeps its name for the same reason: it defines `Grid`, which is
+  where the type-module rule is cleanest.
+
+## [0.18.0] - 2026-12-28
+
+### Changed
+
+- "extent" no longer means (xmin, ymin, xmax, ymax) anywhere. That order is
+  now called `bounds`, following GDAL, and the word "extent" survives only
+  as `Grid.imshow_extent`, where it always carries matplotlib's (left,
+  right, bottom, top). One word had been doing both jobs, which is how an
+  image ends up drawn across the wrong box.
+
+  Renamed: `Grid.extent` to `Grid.bounds`, `ParquetSource.extent` to
+  `ParquetSource.bounds`, and the `extent=` argument of
+  `PointCollection.to_grid` to `bounds=`.
+
+  `select(bbox=...)` and `ParquetSource.file_bbox` keep their names:
+  "bbox" is the GeoParquet specification's own word for the declared value,
+  and it already carries the same (xmin, ymin, xmax, ymax) order.
+
+## [0.17.0] - 2026-12-28
+
+### Added
+
+- `Grid.imshow_extent`: the same four numbers as `extent`, reordered to
+  (left, right, bottom, top) for matplotlib's `imshow`.
+
+  Matplotlib uses the word "extent" for (left, right, bottom, top) while
+  this package, GDAL and most bounding boxes use (xmin, ymin, xmax, ymax).
+  Passing `Grid.extent` to `imshow` therefore draws the image across the
+  wrong box, and anything else on the axes looks misplaced when it is the
+  image that moved. `Grid.extent` keeps the package's order and its
+  docstring now names the collision.
+
+## [0.16.0] - 2026-12-28
+
+### Added
+
+- `get_field(component=, epoch=, view=False)` on `PointCollection`: one
+  component at one epoch, as an (N,) array. Both selectors are keyword-only
+  and required, so they cannot be transposed, and `epoch` is always a date
+  rather than a position, since `epoch=2` would otherwise be ambiguous
+  between the third epoch and a year.
+
+  This is the shape `to_grid` consumes and the shape a scatter plot colours
+  by, so it is usually what a call site wants. The long form
+  `pc.values[:, pc.epoch_index(e), pc.component_index(c)]` still works and
+  is what this does; it is just long enough that one reaches for a bare
+  integer instead, which is where mistakes come from.
+
+- `get_error_field(component=, epoch=)`, its counterpart for uncertainties,
+  as `get_error` is to `get_component`.
+
+### Notes
+
+- `get_component` deliberately gained no `epoch=` argument. The split is by
+  what comes back: `get_field` is one epoch and is a field, `get_component`
+  is every epoch and is not. One way to ask each question.
+
+## [0.15.0] - 2026-12-28
+
+### Changed
+
+- `PointSeries.component_index` now raises `ValueError` with the same wording
+  as `PointCollection.component_index`, where it previously raised `KeyError`
+  with a different message. The two classes disagreeing meant that
+  `except ValueError` around code handling either one would catch the
+  collection and miss the series. `ValueError` is what the sibling
+  `epoch_index` raises on both classes, and what the rest of the package uses
+  for bad arguments.
+
+## [0.14.0] - 2026-12-28
+
+### Added
+
+- `get_error(name, view=False)` on both classes, the counterpart to
+  `get_component` with the same signature: one component's uncertainty as an
+  (N, T) array for a collection or a (T,) array for a series, a copy unless
+  `view=True`. It raises when there are no errors, naming where they come
+  from, rather than returning None for the caller to trip over.
+
+## [0.13.0] - 2026-12-28
+
+### Removed
+
+- `PointCollection.lon` and `.lat`, added in 0.11.0. They were `x` and `y`
+  with a CRS check, and the check was opt-in: anyone who would misread an
+  easting as a longitude reaches for `x` anyway, so the protection was
+  mostly illusory. The pair was also lopsided, guarding geographic
+  coordinates while projected ones got nothing.
+
+### Added
+
+- `crs_kind` on both classes: 'geographic', 'projected' or 'undefined'. The
+  explicit version of the question `lon` was answering implicitly, and it
+  works for projected coordinates too:
+
+      if pc.crs_kind != "geographic":
+          raise ValueError("this plot assumes lon/lat")
+
+## [0.12.0] - 2026-12-28
+
+### Changed
+
+- `coords` and the coordinate accessors (`x`, `y`, `z`, `lon`, `lat`) now
+  return read-only views, on both classes. Positions were writable in place
+  before, so `lon = pc.lon; lon += 1.0` silently moved every site in the
+  collection, and `pc.coords[0, 0] = ...` quietly invalidated any distance,
+  grid or profile already derived from it. A site's position is its identity;
+  to change positions, build a new collection.
+
+  `values` and `errors` stay editable in place, because correcting a
+  measurement is an ordinary thing to want and does not change what the sites
+  are. The rest of the package already froze its arrays -- `Selection`,
+  `ParquetSource.coords` and `Ramp` -- so this makes `PointCollection`
+  consistent with them rather than the exception.
+
+  The views are taken without freezing the stored array, since the raw
+  `coords=` constructor does not always copy what it is given and freezing a
+  caller's own array would be rude.
+
+### Notes
+
+- `docs/tutorial.md` now says plainly that gridding is not needed to plot a
+  map: `pcolormesh` requires a 2D array and cannot take a point cloud, but
+  `ax.scatter(pc.x, pc.y, c=...)` can, and draws all 200,000 synthetic sites
+  in about half a second. Grid when the point count reaches millions, when a
+  continuous surface is wanted, or when the raster itself is needed.
+
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- Coordinate accessors on `PointCollection` and `PointSeries`: `x`, `y` and
+  `z` for the three coordinate columns, as views rather than copies.
+- `lon` and `lat` on `PointCollection`, the same columns but refusing when
+  the coordinates cannot be degrees: always on a projected CRS, and on an
+  undefined one whose coordinates fall outside the lon/lat envelope. The
+  reasoning is the same as having `from_lonlat` and `from_xy` as separate
+  constructors -- on a projected collection the first column is an easting,
+  and returning it as a longitude would undo on the way out the care taken
+  on the way in.
+- `epoch_index(epoch)` on both classes, the companion to `component_index`,
+  so one time slice reads as
+  `pc.values[:, pc.epoch_index("2020-06-01"), pc.component_index("LOS")]`.
+  An epoch that is absent raises and the message names the nearest one
+  present; nothing is interpolated.
+- `Grid.edges` and `Grid.centers`: cell boundaries and middles, so plotting
+  needs no geotransform arithmetic. `edges` is what `pcolormesh` wants,
+  `centers` what `contour` wants.
+- `docs/tutorial.md` gains a plotting recipe and a section on reaching one
+  epoch.
+
+## [0.10.0] - 2026-12-27
+
+### Added
+
+- `docs/tutorial.md`: a walk through the package on the synthetic dataset,
+  from opening the file to tying it to a reference network. Every number in
+  it was produced by running the code, and it closes with the rules the
+  package keeps.
+
+- `PointCollection.at_epochs(epochs)`: restrict to exactly the epochs given,
+  in that order. A restriction, not a resampling -- every epoch asked for
+  must already be present. This is what aligns two collections recorded on
+  different cadences before they can be compared:
+
+      common = np.intersect1d(insar.epochs, gnss.epochs)
+      insar, gnss = insar.at_epochs(common), gnss.at_epochs(common)
+
+  Resampling one onto the other's dates would be temporal interpolation,
+  which is a modelling decision and deliberately not something these classes
+  do quietly.
+
+- `ts4d.referencing`: tying a scattered field to an independent network.
+
+  `fit_ramp(samples, reference, order=)` models the difference between two
+  collections as a polynomial in position, fitted per epoch and component.
+  `order='offset'` fits one constant and ties the datum only; `'plane'` adds
+  gradients east and north and removes a long-wavelength ramp. `samples`
+  comes from `sample_at` at the station coordinates, which is what makes the
+  two line up element by element.
+
+  `Ramp` holds `coefficients`, `covariance`, `chi2_reduced`, `n_stations`
+  and the `origin` the polynomial is centred on, with `evaluate`,
+  `uncertainty` and `apply`. Fitting and removing are separate acts: a wild
+  gradient estimate means something is wrong with a station rather than with
+  the ground, and the parameters are worth looking at before they are
+  trusted.
+
+  `Ramp.uncertainty` evaluates the fit covariance at any position, so the
+  reference uncertainty is smallest at the station centroid and grows away
+  from it. `apply` adds it in quadrature to whatever the collection already
+  carried, so a site far from the network ends up with a larger error than
+  one among the stations. That is the distance-dependent reference error,
+  under independent errors, with nothing to estimate separately.
+
+### Notes
+
+- A fit needs one more station than it has parameters, so two for an offset
+  and four for a plane. Fitting exactly as many as there are parameters gives
+  a perfect fit with no residual and no way to tell that it is meaningless;
+  such epochs are left NaN rather than filled in. Collinear stations cannot
+  define a plane, and are refused the same way.
+- Where the weighted fit's reduced chi-squared exceeds one, the covariance is
+  inflated by it, keeping one honest uncertainty rather than two numbers to
+  reconcile, and erring wide rather than narrow. With no errors on either
+  side the fit is unweighted, its covariance comes from the misfit instead,
+  and `chi2_reduced` is NaN to say that nothing tested the model.
+
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- `PointCollection.sample_along(start=, end=, spacing_m=, swath_width_m=,
+  bin_width_m=, estimator=, error=, min_sites=, units=)`: a profile of
+  stations along a line, each carrying its own timeseries.
+
+  The same operation as `sample_at` with a different neighbourhood: each
+  station gathers the sites inside a rectangle aligned with the line,
+  `bin_width_m` along it and `swath_width_m` across, instead of inside a
+  circle. `bin_width_m` defaults to `spacing_m`; wider overlaps, narrower
+  warns, since sites in the gaps would contribute to nothing.
+
+  Stations sit *on the line*, at distances of exactly 0, spacing, 2 x spacing
+  and so on, with the first and last on the ends as asked. Their
+  neighbourhoods therefore hang half off the line at each end and gather
+  roughly half as many sites, which shows in `n_sites` and in a larger error
+  rather than being hidden.
+
+  `site_attrs` carries `distance_m`, `n_sites`, `bin_width_m` and
+  `swath_width_m`. Because the stations share one epoch axis, the
+  value-against-distance-against-time image is simply `values[:, :, k]`, with
+  `site_attrs['distance_m']` on one axis and `epochs` on the other -- no new
+  object is needed for it.
+
+  A station that found no sites survives with its position, distance and a
+  count of zero, so gaps along a profile stay where they belong.
+
+### Changed
+
+- The local Cartesian frame that `distances_to` works in is now shared with
+  the profile projection (`_metric_offsets_`), so a distance query and a
+  profile cannot disagree about where a site is.
+
+### Notes
+
+- Projection onto a profile line happens in a local frame centred on `start`,
+  the same approximation `distances_to` uses. Over tens to a few hundred
+  kilometres that costs a fraction of a percent. It is not a map projection
+  and should not be used for a profile across a continent.
+
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- `PointCollection.to_grid(field, cell_size=, extent=, estimator=, error=,
+  min_sites=)`: bins a per-site scalar onto a regular grid and returns a
+  `Grid`.
+
+  It takes any array with one value per site, so one call covers an epoch
+  slice (`pc.values[:, t, k]`), a site attribute, or a quantity fitted per
+  site later on. The epoch axis never enters, which is what keeps it cheap:
+  gridding many epochs is many calls, by choice rather than by accident.
+
+  Nothing is interpolated. A cell with no sites is NaN and its count is zero,
+  so an empty cell cannot be read as a measured value.
+
+- `ts4d.Grid`: a named tuple of `values`, `errors`, `counts`, `transform`,
+  `crs` and `extent`, with `shape`, `cell_size` and `filled_fraction`.
+  Rows run north to south and `transform` is a GDAL-style geotransform, so it
+  passes straight to `SetGeoTransform`.
+
+  This is deliberately a labelled bundle rather than a class with raster
+  methods. ts4d holds irregular points; once values are on a grid, smoothing,
+  gradients, masking and GeoTIFF export belong to raster tools, so the grid
+  is handed over rather than grown into.
+
+### Notes
+
+- `cell_size` is in the collection's own coordinate units, which for a
+  geographic CRS means degrees rather than metres. That follows the raster
+  convention and keeps the geotransform usable, but a cell in a geographic
+  CRS is not square on the ground.
+- The far edges of the grid are closed, as the last bin of a histogram is, so
+  a site sitting exactly on the north or east edge lands in the last cell
+  instead of falling off the grid.
+
+## [0.7.0] - 2026-12-23
+
+### Added
+
+- `PointCollection.sample_at(x=, y=, radius_m=, estimator=, error=,
+  min_sites=, units=)`: samples the field at given positions, selecting the
+  sites nearby and collapsing them in one operation. Scalars give a
+  `PointSeries`, arrays give a `PointCollection` with one site per sample.
+
+  The result sits at the position asked for, not at the centroid of the
+  sites that contributed. Samples of different datasets at the same place
+  therefore line up exactly, and samples along a profile stay on the line
+  instead of wandering off it with the local scatterer distribution. Height
+  is NaN, because a sample position has no elevation of its own.
+
+  A sample that found no scatterers survives, with its position, radius, a
+  site count of zero and NaN values, so grids and profiles keep their gaps
+  where they belong instead of silently losing rows.
+
+  The radius and the site count ride along: in `attrs` for a single sample,
+  in `site_attrs` as `sample_radius_m` and `n_sites` for several, where any
+  later subsetting cuts them together with the coordinates and values.
+  `radius_m` may be one value or one per position.
+
+### Changed
+
+- `reduce_sites` and `sample_at` take `estimator=` where `reduce_sites`
+  previously took `center=`. The old name shared a root with "centroid", and
+  in a geospatial package an argument that can be read as a position is
+  worth renaming. `estimator` also stays accurate if weighted or robust
+  estimators are added later.
+
+### Removed
+
+- `PointSeries.bin_epochs`. Collapsing the epoch axis is not the same kind
+  of operation as collapsing the site axis: sites in a cluster are
+  approximately replicates of one signal, while epochs in a bin are samples
+  of a signal that is changing, so averaging them is low-pass filtering and
+  the dispersion of a filtered signal is not an uncertainty. Binning also
+  destroys the residual autocorrelation that a noise model would be built
+  from, and any parametric question is better answered by fitting all epochs
+  than by fitting bin means. Where a time average is genuinely the quantity
+  of interest, that is a modelling decision and belongs in a workflow rather
+  than in this class.
+
+## [0.6.0] - 2026-12-21
+
+### Changed
+
+- `errors` now means one thing everywhere: the uncertainty of the value
+  beside it. Nothing else goes in that slot, so a plot can be read without
+  knowing which estimator produced it.
+- Following from that, `reduce_sites` no longer offers a choice between a
+  spread and an uncertainty. `error` is now 'empirical' (the sites'
+  disagreement divided by the root of the contributing count), 'robust' (the
+  same from a scaled median absolute deviation) or None. 'empirical' is the
+  default. The old 'standard_deviation', 'standard_error' and 'mad' options
+  are gone; the first of those was a spread rather than an uncertainty,
+  which was the ambiguity being removed.
+- The sites' spread is still worth looking at, so it moved to
+  `epoch_attrs['site_spread']`, where it cannot be mistaken for an
+  uncertainty. `errors` equals `site_spread / sqrt(n_contributing)`.
+- `epoch_attrs` entries may now be `(T,)` or `(T, K)`, so they can align
+  with the component axis of `values` as `site_spread` does.
+- `reduce_sites` records `attrs['error_model'] = 'independent'`.
+
+### Added
+
+- `PointSeries.bin_epochs(spacing=, width=, center=, error=, min_samples=)`:
+  averages the series into time bins and returns a new `PointSeries` whose
+  `epochs` are the bin centres. `spacing` and `width` are `np.timedelta64`
+  rather than numbers, so no time unit is ever implied; `width` defaults to
+  `spacing` and a narrower width raises, since it would leave epochs unused.
+  A wider one makes overlapping bins. `error` is 'empirical' or
+  'propagated', the same two sources as `reduce_sites`, applied to the epoch
+  axis instead of the site axis. `attrs` keeps whatever the series already
+  carried and adds `bin_spacing`, `bin_width`, `bin_center` and `bin_error`,
+  so a chain of reductions stays readable.
+
+### Notes
+
+- Errors are combined as though samples were independent, at both steps.
+  Correlated noise is always positive in geophysical data, so the result is
+  optimistic rather than pessimistic. Accounting for it properly needs the
+  correlation structure, which belongs in a sensor-specific workflow rather
+  than in these classes.
+- With `error='empirical'`, part of the disagreement between epochs in a bin
+  is the ground actually moving. A wide bin over a steadily deforming target
+  reports an uncertainty that is mostly signal; 'propagated' is the more
+  meaningful choice there.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

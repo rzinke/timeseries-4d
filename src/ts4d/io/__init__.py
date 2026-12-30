@@ -4,3 +4,5 @@
 Nothing is imported here on purpose, so `import ts4d.io` works without
 pyarrow and each submodule reports its own missing dependency.
 """
+
+# end of file

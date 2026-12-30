@@ -56,7 +56,7 @@ def test_uneven_last_row_group(make_parquet):
 def test_epochs_are_chronological_even_if_the_file_is_not(make_parquet):
     f = make_parquet(shuffle_epochs=True)
     truth = f["truth"]
-    assert truth["file_order"] != truth["names"]       # the file really is shuffled
+    assert truth["file_order"] != truth["names"]  # the file really is shuffled
     with ParquetSource(f["path"]) as s:
         assert np.array_equal(s.epochs, truth["epochs"])
         assert s.epoch_columns == tuple(truth["names"])
@@ -76,9 +76,12 @@ def test_invalid_epoch_date_is_an_error(make_parquet):
 
 #### Attributes and geometry
 def test_attr_columns_exclude_epochs_and_geometry(src):
-    assert src.attr_columns == {"height": "float", "flag": "uint8",
-                                "defo_lin_EURA": "float",
-                                "defo_plate_EURA": "float"}
+    assert src.attr_columns == {
+        "height": "float",
+        "flag": "uint8",
+        "defo_lin_EURA": "float",
+        "defo_plate_EURA": "float",
+    }
 
 
 def test_geometry_wkb_supported(src):
@@ -132,12 +135,13 @@ def test_file_bbox(src, make_parquet):
     t = f["truth"]
     with ParquetSource(f["path"]) as s:
         assert s.file_bbox == pytest.approx(
-            (t["lon"].min(), t["lat"].min(), t["lon"].max(), t["lat"].max()))
+            (t["lon"].min(), t["lat"].min(), t["lon"].max(), t["lat"].max())
+        )
 
 
 #### Sizes
 def test_cube_estimate(src):
-    assert src.cube_nbytes == 5000 * 8 * 4             # float32
+    assert src.cube_nbytes == 5000 * 8 * 4  # float32
 
 
 def test_size_properties(src):
@@ -149,8 +153,15 @@ def test_size_properties(src):
 #### Display
 def test_summary_mentions_the_essentials(src):
     text = src.summary()
-    for fragment in ("5,000", "5 row groups", "EPSG:4326", "WKB (supported)",
-                     "defo_lin_EURA", "median 12 d", "min 12, max 24"):
+    for fragment in (
+        "5,000",
+        "5 row groups",
+        "EPSG:4326",
+        "WKB (supported)",
+        "defo_lin_EURA",
+        "median 12 d",
+        "min 12, max 24",
+    ):
         assert fragment in text, fragment
 
 
@@ -183,7 +194,7 @@ def test_no_nulls(src):
 def test_nan_values_are_not_nulls(make_parquet):
     f = make_parquet(nan_fraction=0.2)
     with ParquetSource(f["path"]) as s:
-        assert not s.epoch_null_counts.any()               # NaN invisible here
+        assert not s.epoch_null_counts.any()  # NaN invisible here
         assert "NaN" in s.summary()
 
 
@@ -203,6 +214,7 @@ def test_null_counts_are_read_only(make_parquet):
 
 def test_columns_metadata_triggers_a_scale_factor_note(make_parquet, tmp_path):
     import pyarrow.parquet as pq
+
     f = make_parquet(name="plain.parquet")["path"]
     with ParquetSource(f) as s:
         assert not any("scale" in n for n in s.notes)
@@ -212,4 +224,9 @@ def test_columns_metadata_triggers_a_scale_factor_note(make_parquet, tmp_path):
     out = tmp_path / "scaled.parquet"
     pq.write_table(table.replace_schema_metadata(meta), out)
     with ParquetSource(out) as s:
-        assert any("does NOT apply scale factors" in n and "'scale'" in n for n in s.notes)
+        assert any(
+            "does NOT apply scale factors" in n and "'scale'" in n for n in s.notes
+        )
+
+
+# end of file

@@ -10,12 +10,17 @@ Everything here comes from the file *footer*: the schema, the row-group
 table, and the key-value metadata. No data column is ever read.
 """
 
+from __future__ import annotations
+
 import json
 import re
+from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
 
 import numpy as np
+
+from ..protocols import ArrayLike, CRSLike, EpochLike
 
 try:
     import pyarrow as pa
@@ -168,9 +173,7 @@ class ParquetSource:
                 others[field.name] = field
                 continue
             try:
-                epoch = np.datetime64(
-                    f"{match[1]}-{match[2]}-{match[3]}", "D"
-                )
+                epoch = np.datetime64(f"{match[1]}-{match[2]}-{match[3]}", "D")
             except ValueError:
                 # Named like an epoch but not a date: do not guess
                 raise ValueError(
@@ -187,9 +190,7 @@ class ParquetSource:
         self._epochs.flags.writeable = False
 
         if len(self._epochs) == 0:
-            self._notes.append(
-                "no epoch columns found (expected names like D20180222)"
-            )
+            self._notes.append("no epoch columns found (expected names like D20180222)")
         elif [f.name for f in fields] != [f.name for f in self._epoch_fields]:
             self._notes.append(
                 "epoch columns are not in chronological order in the file"
@@ -208,7 +209,7 @@ class ParquetSource:
             "the file has 'columns_metadata'"
             + (" mentioning 'scale'" if has_scale else "")
             + ": ts4d does NOT apply scale factors, values are returned "
-              "as stored. Multiply them yourself if the metadata says so"
+            "as stored. Multiply them yourself if the metadata says so"
         )
 
     def _read_geo_(self):
@@ -274,9 +275,7 @@ class ParquetSource:
             arr.flags.writeable = False
 
         # Codec of the first row group's first column (they normally agree)
-        self._compression = (
-            groups[0].column(0).compression.lower() if groups else None
-        )
+        self._compression = groups[0].column(0).compression.lower() if groups else None
 
     ## File and shape
     @property
@@ -324,7 +323,8 @@ class ParquetSource:
     def attr_columns(self) -> dict:
         """{name: type} of all columns that are neither epochs nor geometry."""
         return {
-            name: str(field.type) for name, field in self._others.items()
+            name: str(field.type)
+            for name, field in self._others.items()
             if name != self._geometry_column
         }
 
@@ -348,9 +348,7 @@ class ParquetSource:
         if self._geometry_column is None:
             return False
         col_type = self._others[self._geometry_column].type
-        is_binary = pa.types.is_binary(col_type) or pa.types.is_large_binary(
-            col_type
-        )
+        is_binary = pa.types.is_binary(col_type) or pa.types.is_large_binary(col_type)
         return self._geometry_encoding in SUPPORTED_ENCODINGS and is_binary
 
     @property
@@ -373,8 +371,7 @@ class ParquetSource:
         crs = self._crs
         if isinstance(crs, dict):
             ident = crs.get("id")
-            if isinstance(ident, dict) and "authority" in ident \
-                    and "code" in ident:
+            if isinstance(ident, dict) and "authority" in ident and "code" in ident:
                 return f"{ident['authority']}:{ident['code']}"
             return crs.get("name")
         if isinstance(crs, str):
@@ -447,8 +444,7 @@ class ParquetSource:
 
         # Map column name -> position in the row-group tables (flat columns)
         first = md.row_group(0)
-        position = {first.column(j).path_in_schema: j
-                    for j in range(first.num_columns)}
+        position = {first.column(j).path_in_schema: j for j in range(first.num_columns)}
 
         counts = np.zeros(self.n_epochs, dtype=np.int64)
         for g in range(md.num_row_groups):
@@ -479,7 +475,8 @@ class ParquetSource:
     def _cube_itemsize_(self) -> int:
         """Bytes per value in the cube: the widest float epoch column, else 4."""
         widths = [
-            f.type.bit_width // 8 for f in self._epoch_fields
+            f.type.bit_width // 8
+            for f in self._epoch_fields
             if pa.types.is_floating(f.type)
         ]
         return max(widths) if widths else 4
@@ -515,7 +512,7 @@ class ParquetSource:
             part = points_to_array(table.column(0))
             if out is None:
                 out = np.empty((self.n_sites, part.shape[1]), dtype=np.float64)
-            out[self._bounds[g]:self._bounds[g + 1]] = part
+            out[self._bounds[g] : self._bounds[g + 1]] = part
             del table
         if out is None:
             out = np.empty((0, 2), dtype=np.float64)
@@ -525,17 +522,17 @@ class ParquetSource:
         return out
 
     def _check_declared_bbox_(self, coords):
-        """Compare the decoded extent with the bbox the file declares.
+        """Compare the decoded bounds with the bbox the file declares.
 
         A free cross-check: if x and y were swapped when the file was
-        written, the decoded extent will not sit inside the declared one.
+        written, the decoded bounds will not sit inside the declared one.
         A declared bbox may be larger than the data; it may not be smaller.
         """
         if self._bbox is None or len(coords) == 0:
             return
-        half = len(self._bbox) // 2      # 4 values: xmin ymin xmax ymax;
+        half = len(self._bbox) // 2  # 4 values: xmin ymin xmax ymax;
         d_min = np.array(self._bbox[0:2])  # 6 values add zmin and zmax
-        d_max = np.array(self._bbox[half:half + 2])
+        d_max = np.array(self._bbox[half : half + 2])
         lo, hi = coords[:, :2].min(axis=0), coords[:, :2].max(axis=0)
         tol = 1e-3 * (hi - lo) + 1e-6
         if np.any(lo < d_min - tol) or np.any(hi > d_max + tol):
@@ -547,16 +544,28 @@ class ParquetSource:
             )
 
     @cached_property
-    def extent(self) -> tuple:
+    def bounds(self) -> tuple:
         """(xmin, ymin, xmax, ymax) of the decoded coordinates."""
         if self.n_sites == 0:
             raise ValueError("the file has no sites")
         xy = self.coords[:, :2]
-        return (float(xy[:, 0].min()), float(xy[:, 1].min()),
-                float(xy[:, 0].max()), float(xy[:, 1].max()))
+        return (
+            float(xy[:, 0].min()),
+            float(xy[:, 1].min()),
+            float(xy[:, 0].max()),
+            float(xy[:, 1].max()),
+        )
 
     ## Selection
-    def select(self, bbox=None, start=None, stop=None, every=None, sites=None):
+    def select(
+        self,
+        *,
+        bbox: tuple[float, float, float, float] | None = None,
+        start: EpochLike | None = None,
+        stop: EpochLike | None = None,
+        every: int | None = None,
+        sites: ArrayLike | None = None,
+    ) -> "Selection":
         """Choose sites and epochs without reading any epoch data.
 
         Parameters
@@ -582,7 +591,7 @@ class ParquetSource:
         Raises
         ------
         ValueError
-            If `bbox` does not overlap the file's extent at all (the usual
+            If `bbox` does not overlap the file's bounds at all (the usual
             sign of x and y swapped), or no epoch falls in the date range.
         """
         # ---- sites
@@ -606,8 +615,11 @@ class ParquetSource:
             keep_t &= self._epochs < np.datetime64(stop, "D")
         epoch_idx = np.flatnonzero(keep_t)
         if every is not None:
-            if isinstance(every, bool) or not isinstance(every, (int, np.integer)) \
-                    or every < 1:
+            if (
+                isinstance(every, bool)
+                or not isinstance(every, (int, np.integer))
+                or every < 1
+            ):
                 raise ValueError(f"every must be an integer >= 1, got {every!r}")
             epoch_idx = epoch_idx[::every]
         if len(epoch_idx) == 0:
@@ -620,9 +632,11 @@ class ParquetSource:
         groups = np.unique(np.searchsorted(self._bounds, site_idx, side="right") - 1)
 
         return Selection(
-            sites=site_idx, epoch_indices=epoch_idx,
+            sites=site_idx,
+            epoch_indices=epoch_idx,
             epochs=self._epochs[epoch_idx],
-            row_groups=groups, source=self._path,
+            row_groups=groups,
+            source=self._path,
         )
 
     def _check_bbox_(self, bbox):
@@ -631,8 +645,7 @@ class ParquetSource:
             xmin, ymin, xmax, ymax = (float(v) for v in bbox)
         except (TypeError, ValueError):
             raise ValueError(
-                f"bbox must be four numbers (xmin, ymin, xmax, ymax), "
-                f"got {bbox!r}"
+                f"bbox must be four numbers (xmin, ymin, xmax, ymax), " f"got {bbox!r}"
             ) from None
         if not np.all(np.isfinite([xmin, ymin, xmax, ymax])):
             raise ValueError(f"bbox must be finite, got {bbox!r}")
@@ -644,10 +657,10 @@ class ParquetSource:
 
         # A box that misses the whole file is almost always a mix-up
         # (x and y swapped, wrong units), not a question about empty space.
-        e = self.extent
+        e = self.bounds
         if xmax < e[0] or xmin > e[2] or ymax < e[1] or ymin > e[3]:
             raise ValueError(
-                f"bbox {bbox!r} does not overlap the file's extent "
+                f"bbox {bbox!r} does not overlap the file's bounds "
                 f"(x {e[0]:g}..{e[2]:g}, y {e[1]:g}..{e[3]:g}). "
                 f"Were x and y swapped, or are the units different?"
             )
@@ -656,7 +669,7 @@ class ParquetSource:
     def _as_site_mask_(self, sites) -> np.ndarray:
         """A boolean mask or an array of indices, as a boolean mask (N,)."""
         arr = np.asarray(sites)
-        if arr.size == 0:                  # [] has float dtype, but is clear
+        if arr.size == 0:  # [] has float dtype, but is clear
             return np.zeros(self.n_sites, dtype=bool)
         if arr.dtype == bool:
             if arr.shape != (self.n_sites,):
@@ -670,14 +683,12 @@ class ParquetSource:
                 "sites must be a boolean mask or a 1D array of integer indices"
             )
         if len(arr) and (arr.min() < 0 or arr.max() >= self.n_sites):
-            raise ValueError(
-                f"site indices must lie in 0..{self.n_sites - 1}"
-            )
+            raise ValueError(f"site indices must lie in 0..{self.n_sites - 1}")
         mask = np.zeros(self.n_sites, dtype=bool)
         mask[arr] = True
         return mask
 
-    def describe_selection(self, selection) -> str:
+    def describe_selection(self, selection: "Selection") -> str:
         """What reading this selection would cost, before reading anything.
 
         'decodes' is the epoch data of every row group the sites fall in,
@@ -703,13 +714,13 @@ class ParquetSource:
                 "  reading       nothing to read: no sites fall inside "
                 "this selection"
             )
-            # The extent is quoted only if it is already known; describing a
+            # The bounds is quoted only if it is already known; describing a
             # selection should never trigger the coordinate build.
-            extent = self.__dict__.get("extent")
-            if extent is not None:
+            bounds = self.__dict__.get("bounds")
+            if bounds is not None:
                 lines.append(
-                    f"  NOTE          the file's extent is x {extent[0]:g}.."
-                    f"{extent[2]:g}, y {extent[1]:g}..{extent[3]:g}, but "
+                    f"  NOTE          the file's bounds is x {bounds[0]:g}.."
+                    f"{bounds[2]:g}, y {bounds[1]:g}..{bounds[3]:g}, but "
                     f"points fill only part of it: they exist where stable "
                     f"scatterers were found, so areas such as water can be "
                     f"empty"
@@ -723,9 +734,16 @@ class ParquetSource:
 
     ## Reading
     def read(
-        self, selection, *, components, crs=None, attrs=(), height=None,
-        max_bytes=None, verbose=False,
-    ):
+        self,
+        selection: "Selection",
+        *,
+        components: Sequence[str],
+        crs: CRSLike | None = None,
+        attrs: Sequence[str] = (),
+        height: str | None = None,
+        max_bytes: int | None = None,
+        verbose: bool = False,
+    ) -> "PointCollection":
         """Load a selection into a PointCollection.
 
         Only the row groups the selection touches are read, and inside them
@@ -783,7 +801,7 @@ class ParquetSource:
                 f"attrs must be a list of column names, not the string "
                 f"{attrs!r}. Did you mean [{attrs!r}]?"
             )
-        attrs = list(dict.fromkeys(attrs))          # no repeats, keep order
+        attrs = list(dict.fromkeys(attrs))  # no repeats, keep order
         available = self.attr_columns
         unknown = [a for a in attrs if a not in available]
         if unknown:
@@ -821,9 +839,7 @@ class ParquetSource:
             for name in attrs
         }
         height_array = np.empty(n, dtype=np.float64) if height else None
-        wanted = epoch_names + list(
-            dict.fromkeys(attrs + ([height] if height else []))
-        )
+        wanted = epoch_names + list(dict.fromkeys(attrs + ([height] if height else [])))
 
         # ---- read one row group at a time, keep only the chosen rows.
         # selection.sites is sorted, so each group's sites are one slice.
@@ -834,35 +850,64 @@ class ParquetSource:
             lo, hi = np.searchsorted(sites, [first, last])
             local = sites[lo:hi] - first
             if verbose:
-                print(f"Reading row group {k + 1}/{n_groups} "
-                      f"(file group {g}): {hi - lo:,} sites")
+                print(
+                    f"Reading row group {k + 1}/{n_groups} "
+                    f"(file group {g}): {hi - lo:,} sites"
+                )
 
             table = self._pf.read_row_group(int(g), columns=wanted)
             for j, name in enumerate(epoch_names):
                 values[lo:hi, j, 0] = table.column(name).to_numpy()[local]
             for name in attrs:
-                self._store_(attr_arrays, name, lo, hi,
-                             table.column(name).to_numpy()[local])
-            if height:
+                self._store_(
+                    attr_arrays, name, lo, hi, table.column(name).to_numpy()[local]
+                )
+            if height_array is not None:  # guard the thing being written
                 height_array[lo:hi] = table.column(height).to_numpy()[local]
             del table
 
         # ---- assemble, through the constructor the file's CRS calls for
         x, y = xy[:, 0], xy[:, 1]
-        z = xy[:, 2] if xy.shape[1] == 3 else None     # 3D geometry
+        z = xy[:, 2] if xy.shape[1] == 3 else None  # 3D geometry
         if height_array is not None:
-            z = height_array                            # explicit wins
+            z = height_array  # explicit wins
 
-        common = dict(epochs=selection.epochs, values=values,
-                      components=components, crs=crs, site_attrs=attr_arrays)
+        # Spelled out rather than unpacked from a dict: the three calls differ
+        # only in how they take the position, and a heterogeneous **kwargs
+        # cannot be type-checked at the call site.
         kind = self.file_crs_kind
         if kind == "geographic":
-            return PointCollection.from_lonlat(lon=x, lat=y, height=z, **common)
+            return PointCollection.from_lonlat(
+                lon=x,
+                lat=y,
+                height=z,
+                epochs=selection.epochs,
+                values=values,
+                components=components,
+                crs=crs,
+                site_attrs=attr_arrays,
+            )
         if kind == "projected":
-            return PointCollection.from_xy(x=x, y=y, height=z, **common)
+            return PointCollection.from_xy(
+                x=x,
+                y=y,
+                height=z,
+                epochs=selection.epochs,
+                values=values,
+                components=components,
+                crs=crs,
+                site_attrs=attr_arrays,
+            )
         # CRS unknown to the file: no named constructor can be justified
         coords = xy[:, :2] if z is None else np.column_stack([x, y, z])
-        return PointCollection(coords=coords, **common)
+        return PointCollection(
+            coords=coords,
+            epochs=selection.epochs,
+            values=values,
+            components=components,
+            crs=crs,
+            site_attrs=attr_arrays,
+        )
 
     @staticmethod
     def _store_(arrays, name, lo, hi, column):
@@ -908,8 +953,9 @@ class ParquetSource:
         if self._crs_status == "default":
             candidates = ["OGC:CRS84"]
         else:
-            candidates = [self._crs if isinstance(self._crs, str)
-                          else json.dumps(self._crs)]
+            candidates = [
+                self._crs if isinstance(self._crs, str) else json.dumps(self._crs)
+            ]
             ident = self._crs.get("id") if isinstance(self._crs, dict) else None
             if isinstance(ident, dict) and "authority" in ident and "code" in ident:
                 candidates.append(f"{ident['authority']}:{ident['code']}")
@@ -933,7 +979,7 @@ class ParquetSource:
 
     def _check_crs_matches_file_(self, crs):
         """The crs given must not contradict the CRS the file declares."""
-        crs = PointCollection._check_crs_(crs)            # refuses strings etc.
+        crs = PointCollection._check_crs_(crs)  # refuses strings etc.
         file_kind = self.file_crs_kind
         given = PointCollection._crs_kind_(crs)
         if file_kind != "unknown" and given != "undefined" and given != file_kind:
@@ -957,12 +1003,16 @@ class ParquetSource:
     ## Display
     def summary(self) -> str:
         """A printable overview of everything the footer says."""
+
         def gb(n):
             return f"{n / 1e9:.2f} GB"
 
         lines = [f"ParquetSource: {self._path.name}"]
-        codec = (f"before the {self._compression} codec"
-                 if self._compression else "not compressed")
+        codec = (
+            f"before the {self._compression} codec"
+            if self._compression
+            else "not compressed"
+        )
         lines.append(
             f"  file         {gb(self.file_nbytes)} on disk; "
             f"{gb(self.encoded_nbytes)} after encoding, {codec}"
@@ -1029,9 +1079,7 @@ class ParquetSource:
         crs = self.file_crs_name or "not stated"
         lines.append(f"  file crs     {self._crs_status}: {crs}")
         if self._bbox is not None:
-            lines.append(
-                "  file bbox    " + ", ".join(f"{v:g}" for v in self._bbox)
-            )
+            lines.append("  file bbox    " + ", ".join(f"{v:g}" for v in self._bbox))
         lines.append(
             f"  values cube  {gb(self.cube_nbytes)} in memory to hold every "
             f"site and epoch (N x T x 1)"

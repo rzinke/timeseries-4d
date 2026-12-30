@@ -23,7 +23,7 @@ parquet = ["pyarrow"]
 # so end users never see it. Install with `pip install --group dev`
 # (pip >= 25.1), or get pytest from requirements.yaml.
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "mypy", "black"]
 
 # One source of truth for the version: src/ts4d/__init__.py
 [tool.setuptools.dynamic]
@@ -31,6 +31,26 @@ version = {attr = "ts4d.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.black]
+# Defaults, recorded rather than configured: black's point is that nobody
+# argues about formatting, and arguing about its settings is the same
+# argument one level down.
+line-length = 88
+# Match requires-python, so black never reaches for syntax the package does
+# not support. Without it black guesses from the running interpreter and
+# warns that it cannot verify its own output.
+target-version = ["py310"]
+
+[tool.mypy]
+# Annotations that nobody checks decay into comments that lie.
+files = ["src/ts4d"]
+# No python_version pin: NumPy's own stubs use 3.12 syntax, so asking mypy
+# to read them as 3.10 fails before it reaches this package. Runtime support
+# for 3.10 rests on requires-python and `from __future__ import annotations`.
+ignore_missing_imports = true          # pyarrow and osgeo ship no stubs
+warn_unused_ignores = true
+warn_redundant_casts = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

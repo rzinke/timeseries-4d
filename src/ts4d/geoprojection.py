@@ -4,11 +4,13 @@ This module needs GDAL at import time, so nothing in ts4d imports it
 automatically. Import it yourself: `from ts4d.geoprojection import GeoProjection`.
 PointCollection only needs the duck-typed interface (.srs, .to_wkt()).
 """
+
 # Copyright (c) 2025 Rob Zinke. Licensed under the MIT License.
 
 
 # Import modules
 from osgeo import osr
+
 osr.UseExceptions()
 
 
@@ -32,9 +34,7 @@ class GeoProjection:
         try:
             err = srs.ImportFromWkt(wkt)
         except RuntimeError as e:
-            raise ValueError(
-                f"Failed to parse WKT string ({e}): {wkt!r}"
-            ) from e
+            raise ValueError(f"Failed to parse WKT string ({e}): {wkt!r}") from e
 
         if err != 0:
             raise ValueError(
@@ -49,35 +49,21 @@ class GeoProjection:
 
     @property
     def projection(self) -> str | None:
-        return (
-            self._srs.GetAttrValue("PROJECTION") if self._srs is not None
-            else None
-        )
+        return self._srs.GetAttrValue("PROJECTION") if self._srs is not None else None
 
     @property
     def datum(self) -> str | None:
-        return (
-            self._srs.GetAttrValue("DATUM") if self._srs is not None
-            else None
-        )
+        return self._srs.GetAttrValue("DATUM") if self._srs is not None else None
 
     @property
     def unit(self) -> str | None:
-        return (
-            self._srs.GetLinearUnitsName() if self._srs is not None
-            else None
-        )
+        return self._srs.GetLinearUnitsName() if self._srs is not None else None
 
     def to_wkt(self) -> str:
-        return (
-            self._srs.ExportToWkt() if self._srs is not None
-            else ""
-        )
+        return self._srs.ExportToWkt() if self._srs is not None else ""
 
     def __deepcopy__(self, memo):
-        return GeoProjection(
-            self._srs.Clone() if self._srs is not None else None
-        )
+        return GeoProjection(self._srs.Clone() if self._srs is not None else None)
 
     def __bool__(self):
         return self._srs is not None
@@ -103,10 +89,7 @@ class GeoProjection:
         return bool(self._srs.IsSame(other._srs))
 
     def __str__(self):
-        print_str = (
-            f"GeoProjection:"
-            f"\n{self.to_wkt()}"
-        )
+        print_str = f"GeoProjection:" f"\n{self.to_wkt()}"
 
         return print_str
 
