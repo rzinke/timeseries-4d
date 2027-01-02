@@ -302,6 +302,38 @@ def fit_ramp(
             f"({n_params} parameters plus one degree of freedom), "
             f"got {samples.n_sites}"
         )
+    # Names first where both carry them: the coordinate check below already
+    # refuses a mispairing, but it reports a geometry problem when the real
+    # one is that a station is missing or out of order, and it cannot say
+    # which station. A geodesist knows the site by its code.
+    from .collection import NAME_KEY
+
+    sample_names = samples.site_attrs.get(NAME_KEY)
+    reference_names = reference.site_attrs.get(NAME_KEY)
+    if sample_names is not None and reference_names is not None:
+        if not np.array_equal(sample_names, reference_names):
+            only_samples = sorted(
+                set(sample_names.tolist()) - set(reference_names.tolist())
+            )
+            only_reference = sorted(
+                set(reference_names.tolist()) - set(sample_names.tolist())
+            )
+            if only_samples or only_reference:
+                detail = []
+                if only_samples:
+                    detail.append(f"only in samples: {', '.join(only_samples)}")
+                if only_reference:
+                    detail.append(f"only in reference: {', '.join(only_reference)}")
+                raise ValueError(
+                    f"samples and reference name different stations "
+                    f"({'; '.join(detail)})"
+                )
+            raise ValueError(
+                f"samples and reference hold the same stations in different "
+                f"orders: samples {', '.join(sample_names.tolist())} against "
+                f"reference {', '.join(reference_names.tolist())}"
+            )
+
     if not np.allclose(samples.coords[:, :2], reference.coords[:, :2], equal_nan=True):
         raise ValueError(
             "samples and reference are at different positions. Sample the "

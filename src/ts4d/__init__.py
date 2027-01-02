@@ -10,7 +10,7 @@ from .grid import Grid
 from .series import PointSeries
 
 __all__ = ["Grid", "PointCollection", "PointSeries"]
-__version__ = "0.27.0"
+__version__ = "0.33.1"
 
 
 # end of file

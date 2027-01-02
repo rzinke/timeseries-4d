@@ -274,4 +274,75 @@ def test_coefficients_are_read_only(epochs, utm32):
         r.coefficients[0, 0, 0] = 1.0
 
 
+#### Station names, where both sides carry them
+def _named(x, y, values, names, epochs, crs):
+    return PointCollection.from_xy(
+        x=x,
+        y=y,
+        epochs=epochs,
+        values=values,
+        errors=np.full((len(x), values.shape[1], 1), 1.0),
+        components=("LOS",),
+        crs=crs,
+        site_attrs={"name": np.array(names)},
+    )
+
+
+def test_names_that_agree_fit_as_usual(epochs, utm32, rng):
+    x = np.array([0.0, 1000.0, 2000.0, 1500.0])
+    y = np.array([0.0, 500.0, 0.0, 1500.0])
+    names = ["ARSA", "ZIMM", "GRAZ", "WTZR"]
+    v = rng.normal(0, 1, (4, len(epochs), 1))
+    ramp = fit_ramp(
+        _named(x, y, v, names, epochs, utm32),
+        _named(x, y, v - 0.5, names, epochs, utm32),
+    )
+    assert ramp.n_stations[:, 0].tolist() == [4] * len(epochs)
+
+
+def test_a_station_present_on_one_side_only_is_named(epochs, utm32, rng):
+    x = np.array([0.0, 1000.0, 2000.0, 1500.0])
+    y = np.array([0.0, 500.0, 0.0, 1500.0])
+    v = rng.normal(0, 1, (4, len(epochs), 1))
+    with pytest.raises(
+        ValueError, match="only in samples: WTZR.*only in reference: KALA"
+    ):
+        fit_ramp(
+            _named(x, y, v, ["ARSA", "ZIMM", "GRAZ", "WTZR"], epochs, utm32),
+            _named(x, y, v - 0.5, ["ARSA", "ZIMM", "GRAZ", "KALA"], epochs, utm32),
+        )
+
+
+def test_the_same_stations_in_a_different_order_are_refused(epochs, utm32, rng):
+    x = np.array([0.0, 1000.0, 2000.0, 1500.0])
+    y = np.array([0.0, 500.0, 0.0, 1500.0])
+    names = ["ARSA", "ZIMM", "GRAZ", "WTZR"]
+    v = rng.normal(0, 1, (4, len(epochs), 1))
+    p = [2, 0, 3, 1]
+    with pytest.raises(ValueError, match="different orders"):
+        fit_ramp(
+            _named(x, y, v, names, epochs, utm32),
+            _named(x[p], y[p], v[p] - 0.5, [names[i] for i in p], epochs, utm32),
+        )
+
+
+def test_unnamed_collections_still_work(epochs, utm32, rng):
+    """Names are optional; without them the coordinate check stands alone."""
+    x = np.array([0.0, 1000.0, 2000.0, 1500.0])
+    y = np.array([0.0, 500.0, 0.0, 1500.0])
+    v = rng.normal(0, 1, (4, len(epochs), 1))
+    plain = lambda vv: PointCollection.from_xy(
+        x=x,
+        y=y,
+        epochs=epochs,
+        values=vv,
+        errors=np.full((4, len(epochs), 1), 1.0),
+        components=("LOS",),
+        crs=utm32,
+    )
+    assert fit_ramp(plain(v), plain(v - 0.5)).n_stations[:, 0].tolist() == [4] * len(
+        epochs
+    )
+
+
 # end of file

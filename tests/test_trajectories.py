@@ -538,4 +538,91 @@ def test_term_reprs_round_trip_their_settings():
     assert "4 parameters" in repr(TrajectoryModel([Polynomial(degree=1), Sinusoid()]))
 
 
+#### The fit keeps the provenance of its rows
+def test_site_attrs_are_carried_from_the_collection(dates, model, utm32):
+    pc = _collection(dates, TRUTH, model, utm32, n=12)
+    sampled = pc.sample_at(x=np.array([2.0, 7.0]), y=np.zeros(2), radius_m=3.0)
+    fit = sampled.fit_trajectory(model=model, reference_epoch=REF)
+    assert set(fit.site_attrs) == set(sampled.site_attrs)
+    for name, arr in sampled.site_attrs.items():
+        assert np.array_equal(fit.site_attrs[name], arr)
+    # the thing this is for: n_sites without holding the collection
+    assert fit.site_attrs["n_sites"].shape == (fit.n_sites,)
+
+
+def test_a_profile_fit_keeps_its_distances(dates, utm32):
+    """site_attrs carries distance_m, so a fitted profile can be plotted
+    against distance without the collection beside it."""
+    n = 40
+    pc = PointCollection.from_xy(
+        x=np.linspace(0.0, 1000.0, n),
+        y=np.zeros(n),
+        epochs=dates,
+        values=np.ones((n, len(dates), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    prof = pc.sample_along(
+        vertices=[(0.0, 0.0), (1000.0, 0.0)], spacing_m=250, swath_width_m=100
+    )
+    fit = prof.fit_trajectory(
+        model=TrajectoryModel([Polynomial(degree=0)]), reference_epoch=REF
+    )
+    assert np.array_equal(fit.site_attrs["distance_m"], prof.site_attrs["distance_m"])
+    assert fit.get("offset", component="LOS").shape == (
+        len(fit.site_attrs["distance_m"]),
+    )
+
+
+def test_site_attrs_is_read_only_and_a_copy(dates, model, utm32):
+    pc = _collection(dates, TRUTH, model, utm32, n=12)
+    sampled = pc.sample_at(x=np.array([2.0]), y=np.zeros(1), radius_m=3.0)
+    fit = sampled.fit_trajectory(model=model, reference_epoch=REF)
+    with pytest.raises(TypeError):
+        fit.site_attrs["new"] = np.zeros(1)
+    # editing the collection afterwards must not change the fit
+    sampled.site_attrs["n_sites"][0] = 999
+    assert fit.site_attrs["n_sites"][0] != 999
+
+
+def test_a_plain_collection_fit_has_no_site_attrs(dates, model, utm32):
+    fit = _collection(dates, TRUTH, model, utm32, n=5).fit_trajectory(
+        model=model, reference_epoch=REF
+    )
+    assert dict(fit.site_attrs) == {}
+    assert "site attrs" not in repr(fit)
+
+
+def test_repr_counts_site_attrs_when_there_are_any(dates, model, utm32):
+    pc = _collection(dates, TRUTH, model, utm32, n=12)
+    sampled = pc.sample_at(x=np.array([2.0]), y=np.zeros(1), radius_m=3.0)
+    fit = sampled.fit_trajectory(model=model, reference_epoch=REF)
+    assert "site attrs" in repr(fit)
+
+
+def test_a_fit_can_be_asked_for_a_site_by_name(dates, model, utm32):
+    pc = _collection(dates, TRUTH, model, utm32, n=30)
+    stations = pc.sample_at(
+        x=np.array([2.0, 12.0, 22.0]),
+        y=np.zeros(3),
+        radius_m=3.0,
+        site_attrs={"name": ["ARSA", "ZIMM", "GRAZ00DEU"]},
+    )
+    fit = stations.fit_trajectory(model=model, reference_epoch=REF)
+    assert fit.site_index("ZIMM") == 1
+    assert fit.get("velocity", component="LOS")[fit.site_index("GRAZ00DEU")] == (
+        pytest.approx(fit.get("velocity", component="LOS")[2])
+    )
+    with pytest.raises(ValueError, match="site 'NOPE' not present"):
+        fit.site_index("NOPE")
+
+
+def test_site_index_on_a_fit_without_names(dates, model, utm32):
+    fit = _collection(dates, TRUTH, model, utm32, n=5).fit_trajectory(
+        model=model, reference_epoch=REF
+    )
+    with pytest.raises(ValueError, match="no site names"):
+        fit.site_index("ARSA")
+
+
 # end of file

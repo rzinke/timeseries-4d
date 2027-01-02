@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from types import MappingProxyType
 
 import numpy as np
@@ -25,6 +25,18 @@ if TYPE_CHECKING:  # imported for annotations only
 
 
 #################### POINT COLLECTION ####################
+#: The site attribute that names a site. Geodesy identifies a station by its
+#: code far more often than by its row, so this one key gets special
+#: treatment: it is validated, kept unique, and carried through operations.
+NAME_KEY = "name"
+
+#: Width of a site name. Nine is the current IGS convention -- four for the
+#: site, one for the monument, three for the country, as in ARSA00AUT. Names
+#: longer than this raise rather than being silently truncated, which is what
+#: a fixed-width numpy string array does on its own.
+NAME_WIDTH = 9
+
+
 class PointCollection:
     """A set of N sites, each carrying a timeseries of K components.
 
@@ -288,8 +300,92 @@ class PointCollection:
                 raise TypeError(
                     f"site attribute names must be non-empty strings, " f"got {name!r}"
                 )
-            out[name] = np.asarray(arr)
+            arr = np.asarray(arr)
+            if name == NAME_KEY:
+                arr = PointCollection._as_names_(arr)
+            out[name] = arr
         return out
+
+    @staticmethod
+    def _merge_attrs_(recorded: dict, extra, n: int) -> dict:
+        """Recorded site attributes plus the caller's, checked for length and
+        for collisions with the names this operation sets itself."""
+        if not extra:
+            return recorded
+        extra = dict(extra)
+        clash = sorted(set(extra) & set(recorded))
+        if clash:
+            raise ValueError(
+                f"site_attrs may not override what this operation records: "
+                f"{', '.join(clash)}"
+            )
+        for key, arr in extra.items():
+            arr = np.asarray(arr)
+            if arr.shape[:1] != (n,):
+                raise ValueError(
+                    f"site_attrs['{key}'] must have one value per station, "
+                    f"expected {n}, got {arr.shape[0] if arr.ndim else 'a scalar'}"
+                )
+        return {**recorded, **extra}
+
+    @staticmethod
+    def _merge_scalars_(recorded: dict, extra) -> dict:
+        """As `_merge_attrs_`, for the one-site case: each value is a single
+        scalar, since a PointSeries has one site and so one of each."""
+        if not extra:
+            return recorded
+        extra = dict(extra)
+        clash = sorted(set(extra) & set(recorded))
+        if clash:
+            raise ValueError(
+                f"site_attrs may not override what this operation records: "
+                f"{', '.join(clash)}"
+            )
+        out = {}
+        for key, value in extra.items():
+            arr = np.asarray(value)
+            if arr.size != 1:
+                raise ValueError(
+                    f"site_attrs['{key}'] must be one value, because scalar "
+                    f"x and y sample one site; got {arr.size}"
+                )
+            if key == NAME_KEY:
+                arr = PointCollection._as_names_(arr.reshape(1))
+            out[key] = arr.reshape(())[()] if arr.ndim else arr[()]
+        return {**recorded, **out}
+
+    @staticmethod
+    def _as_names_(arr) -> np.ndarray:
+        """Site names, as a fixed-width unicode array of NAME_WIDTH.
+
+        Validated rather than coerced: a name too long would be truncated
+        without complaint by numpy, and two sites with one name would make
+        `site_index` ambiguous. Both are far likelier to be a mistake than
+        an intention.
+        """
+        if arr.dtype.kind not in ("U", "S"):
+            raise TypeError(
+                f"site attribute '{NAME_KEY}' must hold strings, got dtype "
+                f"{arr.dtype}"
+            )
+        flat = [str(v) for v in np.asarray(arr).ravel().tolist()]
+        long = sorted({v for v in flat if len(v) > NAME_WIDTH})
+        if long:
+            raise ValueError(
+                f"site names must be at most {NAME_WIDTH} characters, got "
+                f"{', '.join(repr(v) for v in long)}. Nine is the IGS site "
+                f"code width (ARSA00AUT)"
+            )
+        empty = sum(1 for v in flat if not v.strip())
+        if empty:
+            raise ValueError(f"{empty} site name(s) are empty")
+        duplicates = sorted({v for v in flat if flat.count(v) > 1})
+        if duplicates:
+            raise ValueError(
+                f"site names must be unique, got duplicate "
+                f"{', '.join(repr(v) for v in duplicates)}"
+            )
+        return np.asarray(arr, dtype=f"<U{NAME_WIDTH}")
 
     @staticmethod
     def _as_cube_(arr) -> np.ndarray:
@@ -506,6 +602,26 @@ class PointCollection:
             )
         return self._components.index(name)
 
+    def site_index(self, name: str) -> int:
+        """Position of a named site on the first axis. Errors if it is absent.
+
+        Names come from `site_attrs['name']`, which `sample_at` and
+        `sample_along` will set for you.
+        """
+        names = self._site_attrs.get(NAME_KEY)
+        if names is None:
+            raise ValueError(
+                f"this collection has no site names. Pass "
+                f"site_attrs={{'{NAME_KEY}': [...]}} to sample_at, "
+                f"sample_along or the constructor"
+            )
+        where = np.flatnonzero(names == name)
+        if where.size == 0:
+            shown = ", ".join(str(v) for v in names[:8])
+            more = ", ..." if len(names) > 8 else ""
+            raise ValueError(f"site '{name}' not present. Use one of {shown}{more}")
+        return int(where[0])
+
     def get_component(self, name: str, view: bool = False) -> np.ndarray:
         """Retrieve one component as an (N, T) array.
 
@@ -690,6 +806,29 @@ class PointCollection:
             crs=self._crs,
             site_attrs={k: v[idx] for k, v in self._site_attrs.items()},
         )
+
+    def __iter__(self) -> Iterator["PointSeries"]:
+        """Iterate over the sites, each as a `PointSeries`, in row order.
+
+            for station in stations:
+                ax.scatter(station.epochs, station.get_component("LOS"),
+                           label=station.name)
+
+        Each one is a copy, as `pc[i]` is, and carries that row's
+        `site_attrs` as its scalar `attrs` -- so a named collection yields
+        named series.
+
+        Iterating worked before this existed, because Python falls back to
+        calling `__getitem__` with 0, 1, 2 ... until `IndexError`. This says
+        so explicitly rather than leaving it to be discovered, and it is the
+        natural way to walk a handful of stations.
+
+        No `__len__` to go with it: that would make an empty collection
+        falsy, so `if pc:` would quietly mean `if pc.n_sites:`. Ask
+        `n_sites` for the count.
+        """
+        for i in range(self._values.shape[0]):
+            yield self[i]
 
     def select_epochs(
         self,
@@ -889,6 +1028,7 @@ class PointCollection:
         error: ErrorKind | None = "empirical",
         min_sites: int = 1,
         units: SpatialUnits | None = None,
+        site_attrs: Mapping[str, ArrayLike] | None = None,
     ) -> "PointCollection":
         """Sample along a line or polyline: a profile of stations.
 
@@ -1066,12 +1206,16 @@ class PointCollection:
             errors=None if error is None else np.array(errors),
             components=self._components,
             crs=self._crs,
-            site_attrs={
-                "distance_m": distance,
-                "n_sites": np.array(n_sites, dtype=np.int64),
-                "bin_width_m": np.full(n_stations, float(bin_width_m)),
-                "swath_width_m": np.full(n_stations, float(swath_width_m)),
-            },
+            site_attrs=self._merge_attrs_(
+                {
+                    "distance_m": distance,
+                    "n_sites": np.array(n_sites, dtype=np.int64),
+                    "bin_width_m": np.full(n_stations, float(bin_width_m)),
+                    "swath_width_m": np.full(n_stations, float(swath_width_m)),
+                },
+                site_attrs,
+                n_stations,
+            ),
         )
 
     def _coordinate_scales_(self, lat, units=None):
@@ -1279,6 +1423,7 @@ class PointCollection:
         error: ErrorKind | None = "empirical",
         min_sites: int = 1,
         units: SpatialUnits | None = None,
+        site_attrs: Mapping[str, ArrayLike] | None = None,
     ) -> "PointSeries | PointCollection":
         """Sample the field at given positions, averaging the sites nearby.
 
@@ -1370,13 +1515,16 @@ class PointCollection:
                 errors=None if errs is None else errs[0],
                 components=self._components,
                 crs=self._crs,
-                attrs={
-                    "n_sites": n_sites[0],
-                    "sample_radius_m": float(radii[0]),
-                    "estimator": estimator,
-                    "error": "none" if error is None else error,
-                    "error_model": "independent",
-                },
+                attrs=self._merge_scalars_(
+                    {
+                        "n_sites": n_sites[0],
+                        "sample_radius_m": float(radii[0]),
+                        "estimator": estimator,
+                        "error": "none" if error is None else error,
+                        "error_model": "independent",
+                    },
+                    site_attrs,
+                ),
                 epoch_attrs={"n_contributing": counts[0]},
             )
 
@@ -1387,10 +1535,14 @@ class PointCollection:
             errors=errs,
             components=self._components,
             crs=self._crs,
-            site_attrs={
-                "sample_radius_m": radii,
-                "n_sites": np.array(n_sites, dtype=np.int64),
-            },
+            site_attrs=self._merge_attrs_(
+                {
+                    "sample_radius_m": radii,
+                    "n_sites": np.array(n_sites, dtype=np.int64),
+                },
+                site_attrs,
+                len(xs),
+            ),
         )
 
     @staticmethod

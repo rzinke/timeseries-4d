@@ -11,8 +11,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
-# The core classes need NumPy and nothing else.
-dependencies = ["numpy"]
+# NumPy for the core classes; SciPy for the semivariogram model fit
+# (ts4d.structure), which is the only place a nonlinear optimiser is needed.
+dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
 # Reading parquet files (ts4d.io)

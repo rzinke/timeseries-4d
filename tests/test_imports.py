@@ -121,4 +121,33 @@ def test_the_source_is_black_formatted():
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+#### Docstrings that are kept in step by hand
+def test_every_parameter_is_documented():
+    """Catches the drift that duplicated docstrings invite: a parameter
+    added to a signature and not to the text above it."""
+    import inspect
+
+    from ts4d import Grid, PointCollection, PointSeries
+    from ts4d import referencing, trajectories
+
+    targets = []
+    for owner in (PointCollection, PointSeries, Grid, trajectories.Trajectory):
+        for name, member in vars(owner).items():
+            if name.startswith("_") or not callable(member):
+                continue
+            targets.append((f"{owner.__name__}.{name}", member))
+    targets.append(("fit_ramp", referencing.fit_ramp))
+
+    missing = []
+    for label, func in targets:
+        doc = inspect.getdoc(func) or ""
+        if "Parameters" not in doc:
+            continue  # a short docstring documents its arguments in prose
+        for param in inspect.signature(func).parameters:
+            if param in ("self", "cls") or param in doc:
+                continue
+            missing.append(f"{label}({param})")
+    assert not missing, f"undocumented parameters: {', '.join(missing)}"
+
+
 # end of file
