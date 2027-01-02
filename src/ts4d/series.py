@@ -153,6 +153,19 @@ class PointSeries:
         return MappingProxyType(self._attrs)
 
     @property
+    def name(self) -> str | None:
+        """This site's name, or None if it has none.
+
+        A string rather than an array: a series is one site, so its name is
+        one value. `pc[i]` carries it over from the collection's
+        `site_attrs['name']`, and `sample_at` sets it when asked.
+        """
+        from .collection import NAME_KEY
+
+        value = self._attrs.get(NAME_KEY)
+        return None if value is None else str(value)
+
+    @property
     def epoch_attrs(self) -> Mapping[str, np.ndarray]:
         """Read-only mapping name -> (T,) array, one value per epoch."""
         return MappingProxyType(self._epoch_attrs)
@@ -185,6 +198,78 @@ class PointSeries:
     def z(self) -> float:
         """Height, NaN where unknown."""
         return self._coords[2]
+
+    def fit_trajectory(self, *, model, reference_epoch=None, min_epochs=None):
+        """Fit a trajectory model to this one series.
+
+        Parameters
+        ----------
+        model : TrajectoryModel
+            The shape to fit. It owns the parameter names, so the fit can be
+            asked for 'velocity' rather than for a column number.
+        reference_epoch : str | np.datetime64 | datetime.date | None
+            Where time is measured from, so `offset` is the value there and
+            `velocity` is per year from there. Defaults to the first epoch.
+            Worth choosing deliberately: the offset and its error both refer
+            to this date, and a reference outside the data extrapolates.
+        min_epochs : int | None
+            Fewest finite samples this series needs before it is fitted at
+            all. Defaults to one more than the number of parameters, which
+            is the fewest that leaves a degree of freedom.
+
+        Returns
+        -------
+        Trajectory
+            Holding one site, so its parameters are read with a `[0]`:
+
+                fit = ts.fit_trajectory(model=model)
+                fit.get("velocity", component="LOS")[0]
+
+            A one-site `Trajectory` rather than a type of its own, because a
+            second result class would be one more thing to keep in step with
+            the first for no gain but the index. Too few finite epochs, or
+            singular normal equations, give NaN rather than raising.
+
+            This series' `attrs` come along as one-element `site_attrs`, so a
+            named series gives a fit that answers `site_index`.
+
+        Notes
+        -----
+        Weighted by `errors` where this series has them, unweighted
+        otherwise, with the same convention as `fit_ramp`: with uncertainties
+        the covariance is theirs, inflated by the reduced chi-squared where
+        that exceeds one; without them the residuals set the scale and
+        `chi2_reduced` is NaN, there being nothing to compare against.
+
+        Fitted from whichever epochs are finite, so gaps need no filling.
+
+        The same solver as `PointCollection.fit_trajectory`, reached by
+        wrapping this series in a one-site collection: fitting a site here
+        and through its collection gives identical values and covariance.
+        This docstring is kept in step with that one by hand, so a change
+        there wants a change here.
+        """
+        from .collection import PointCollection
+        from .trajectories import _fit_trajectory_
+
+        # The same throwaway-collection trick `__init__` uses to validate:
+        # one site, built from views, carrying this series' scalars as
+        # one-element site attributes so the fit keeps them.
+        one = PointCollection(
+            coords=self._coords[None, :],
+            epochs=self._epochs,
+            values=self._values[None],
+            errors=None if self._errors is None else self._errors[None],
+            components=self._components,
+            crs=self._crs,
+            site_attrs={k: np.array([v]) for k, v in self._attrs.items()},
+        )
+        return _fit_trajectory_(
+            collection=one,
+            model=model,
+            reference_epoch=reference_epoch,
+            min_epochs=min_epochs,
+        )
 
     @property
     def crs_kind(self) -> str:

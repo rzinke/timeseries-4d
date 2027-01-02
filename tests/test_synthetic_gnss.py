@@ -102,7 +102,8 @@ def test_load_gnss_gives_a_point_collection(tmp_path, data, wgs84):
     assert np.allclose(pc.values, data["values"])
     assert np.allclose(pc.errors, data["errors"])
     assert np.allclose(pc.x, data["lon"])
-    assert list(pc.site_attrs["station"]) == list(data["names"])
+    assert list(pc.site_attrs["name"]) == list(data["names"])
+    assert pc.site_index("BOWL") == list(data["names"]).index("BOWL")
 
 
 def test_a_loaded_network_can_be_aligned_and_tied(tmp_path, data, wgs84):

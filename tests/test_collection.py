@@ -398,4 +398,120 @@ def test_repr_counts_site_attrs(los, attrs):
     assert "0 site attrs" in repr(PointCollection(**los))
 
 
+#### Site names
+def test_names_are_validated_not_coerced(epochs, utm32):
+    def build(names):
+        n = len(names)
+        return PointCollection.from_xy(
+            x=np.arange(n, dtype=float),
+            y=np.zeros(n),
+            epochs=epochs,
+            values=np.ones((n, len(epochs), 1)),
+            components=("LOS",),
+            crs=utm32,
+            site_attrs={"name": np.array(names)},
+        )
+
+    pc = build(["ARSA00AUT", "ZIMM", "GRAZ"])
+    assert pc.site_attrs["name"].dtype == np.dtype("<U9")
+    assert pc.site_index("ZIMM") == 1
+
+    with pytest.raises(ValueError, match="at most 9 characters"):
+        build(["TOOLONGNAME", "B", "C"])
+    with pytest.raises(ValueError, match="must be unique"):
+        build(["A", "A", "C"])
+    with pytest.raises(ValueError, match="are empty"):
+        build(["A", "  ", "C"])
+    with pytest.raises(TypeError, match="must hold strings"):
+        build([1, 2, 3])
+
+
+def test_site_index_without_names(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.zeros(2),
+        y=np.zeros(2),
+        epochs=epochs,
+        values=np.ones((2, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    with pytest.raises(ValueError, match="no site names"):
+        pc.site_index("ARSA")
+
+
+def test_site_index_on_a_missing_name(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.arange(2, dtype=float),
+        y=np.zeros(2),
+        epochs=epochs,
+        values=np.ones((2, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+        site_attrs={"name": np.array(["ARSA", "ZIMM"])},
+    )
+    with pytest.raises(ValueError, match="site 'NOPE' not present"):
+        pc.site_index("NOPE")
+
+
+def test_samplers_take_extra_site_attrs(epochs, utm32):
+    n = 60
+    pc = PointCollection.from_xy(
+        x=np.linspace(0.0, 1000.0, n),
+        y=np.zeros(n),
+        epochs=epochs,
+        values=np.ones((n, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    at = pc.sample_at(
+        x=np.array([100.0, 500.0]),
+        y=np.zeros(2),
+        radius_m=80,
+        site_attrs={"name": ["ARSA", "ZIMM"]},
+    )
+    assert at.site_index("ZIMM") == 1
+    assert "n_sites" in at.site_attrs  # what the sampler records survives
+
+    along = pc.sample_along(
+        vertices=[(0.0, 0.0), (1000.0, 0.0)],
+        spacing_m=500,
+        swath_width_m=100,
+        site_attrs={"name": ["P1", "P2", "P3"]},
+    )
+    assert along.site_index("P3") == 2
+    assert "distance_m" in along.site_attrs
+
+
+def test_extra_site_attrs_cannot_shadow_the_recorded_ones(epochs, utm32):
+    n = 20
+    pc = PointCollection.from_xy(
+        x=np.linspace(0.0, 1000.0, n),
+        y=np.zeros(n),
+        epochs=epochs,
+        values=np.ones((n, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    with pytest.raises(ValueError, match="may not override.*n_sites"):
+        pc.sample_at(
+            x=np.array([100.0]),
+            y=np.zeros(1),
+            radius_m=80,
+            site_attrs={"n_sites": [1]},
+        )
+    with pytest.raises(ValueError, match="one value per station"):
+        pc.sample_at(
+            x=np.array([100.0, 500.0]),
+            y=np.zeros(2),
+            radius_m=80,
+            site_attrs={"name": ["ONLYONE"]},
+        )
+    # scalar x and y sample one site, so each extra value must be one value
+    one = pc.sample_at(x=100.0, y=0.0, radius_m=80, site_attrs={"name": "ARSA"})
+    assert one.name == "ARSA"
+    assert one.attrs["name"] == "ARSA"
+    with pytest.raises(ValueError, match="must be one value"):
+        pc.sample_at(x=100.0, y=0.0, radius_m=80, site_attrs={"name": ["A", "B"]})
+
+
 # end of file

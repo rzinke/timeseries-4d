@@ -25,7 +25,8 @@ here are optimistic rather than pessimistic.
 
 from __future__ import annotations
 
-from typing import Sequence
+from types import MappingProxyType
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -421,6 +422,7 @@ class Trajectory:
         "_model",
         "_n_epochs",
         "_reference_epoch",
+        "_site_attrs",
         "_values",
     )
 
@@ -437,6 +439,7 @@ class Trajectory:
         components: tuple[str, ...],
         crs: CRSLike,
         reference_epoch: np.datetime64,
+        site_attrs: Mapping[str, np.ndarray] | None = None,
     ):
         self._model = model
         self._values = values
@@ -448,6 +451,7 @@ class Trajectory:
         self._components = components
         self._crs = crs
         self._reference_epoch = reference_epoch
+        self._site_attrs = dict(site_attrs or {})
 
     @property
     def model(self) -> TrajectoryModel:
@@ -491,6 +495,19 @@ class Trajectory:
         return self._crs
 
     @property
+    def site_attrs(self) -> Mapping[str, np.ndarray]:
+        """Per-site attributes carried over from the fitted collection: a
+        read-only mapping of name -> (N,) array, in the same row order as
+        `values`.
+
+        A fit made from `sample_at` or `sample_along` therefore keeps the
+        provenance of its own rows -- `n_sites`, `sample_radius_m`,
+        `distance_m` -- rather than leaving you to hold the collection beside
+        the fit and trust that the two orders still agree.
+        """
+        return MappingProxyType(self._site_attrs)
+
+    @property
     def reference_epoch(self) -> np.datetime64:
         return self._reference_epoch
 
@@ -524,6 +541,24 @@ class Trajectory:
                 f"{', '.join(self.names)}"
             )
         return self.names.index(name)
+
+    def site_index(self, name: str) -> int:
+        """Position of a named site on the first axis, from the `name` that
+        `site_attrs` carried over. Errors if it is absent."""
+        from .collection import NAME_KEY
+
+        names = self._site_attrs.get(NAME_KEY)
+        if names is None:
+            raise ValueError(
+                f"this trajectory has no site names; the collection it was "
+                f"fitted from carried no site_attrs['{NAME_KEY}']"
+            )
+        where = np.flatnonzero(names == name)
+        if where.size == 0:
+            shown = ", ".join(str(v) for v in names[:8])
+            more = ", ..." if len(names) > 8 else ""
+            raise ValueError(f"site '{name}' not present. Use one of {shown}{more}")
+        return int(where[0])
 
     def component_index(self, name: str) -> int:
         if name not in self._components:
@@ -642,10 +677,11 @@ class Trajectory:
         total = self.n_sites * self.n_components
         chi = self._chi2[np.isfinite(self._chi2)]
         chi_str = f", median chi2r {np.median(chi):.2f}" if chi.size else ""
+        attrs = f", {len(self._site_attrs)} site attrs" if self._site_attrs else ""
         return (
             f"<Trajectory {self.n_sites} sites x {self.n_parameters} params "
-            f"x {self.n_components} comp, {finite}/{total} fitted{chi_str}, "
-            f"ref {self._reference_epoch}>"
+            f"x {self.n_components} comp, {finite}/{total} fitted{chi_str}"
+            f"{attrs}, ref {self._reference_epoch}>"
         )
 
 
@@ -770,6 +806,8 @@ def _fit_trajectory_(
         components=collection.components,
         crs=collection.crs,
         reference_epoch=reference,
+        # carried so the fit knows where its own rows came from
+        site_attrs={k: v.copy() for k, v in collection.site_attrs.items()},
     )
 
 

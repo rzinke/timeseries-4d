@@ -13,6 +13,191 @@ Check which version you are actually running with:
 import ts4d; print(ts4d.__version__, ts4d.__file__)
 ```
 
+## [0.33.1] - 2027-01-02
+
+### Added
+
+- `.gitignore`: `.DS_Store`, bytecode, the pytest and mypy caches, packaging
+  and environment directories, and the two files `tools/` generates by
+  default. The generators are committed and their output is not --
+  `synthetic_ps.parquet` is 72 MB at 200,000 sites, and is reproducible from
+  the generator beside it.
+
+## [0.33.0] - 2027-01-02
+
+### Changed
+
+- `docs/tutorial.md`, which had reached 751 lines and a section numbered
+  "6a", is split into six topical documents behind `docs/README.md`:
+  reading, sampling, maps, referencing, trajectories and noise. The index
+  carries the rules the package keeps. All 34 code blocks survive the split,
+  counted before and after.
+
+- The independence rule is updated: `ts4d.structure` can now measure the
+  correlation rather than assume it away, but nothing applies it for you,
+  and feeding a measured noise level into `errors` stays a decision you make.
+
+### Added
+
+- `tests/test_docs.py`: every python block in every document must parse,
+  every relative link must resolve, and the index must link to each
+  document. This was an ad-hoc script run by hand after each edit; with
+  seven files and cross-links between them it belongs in the suite, since a
+  split is exactly where links rot.
+
+## [0.32.0] - 2027-01-02
+
+### Added
+
+- `ts4d.structure`: semivariograms, for measuring the spatial correlation
+  that every uncertainty in this package has so far assumed away.
+  `semivariogram(pc, component=, epoch=, model=)` bins half the squared
+  difference of many site pairs against their separation and fits a model.
+  `Semivariogram.noise` is the per-site one-sigma -- the number intended for
+  `errors`. Validated against a synthetic field: nugget 3.98 against a true
+  4.00, sill 40.15 against 40.00, noise 2.00 against 2.00.
+
+  Five models: `exponential`, `gaussian`, `spherical`, `hole_effect` and
+  `power_law`. The first four are recycled from the author's
+  `geoimage-analysis`, whose constants make `rng` the practical range (95 %
+  of the sill) rather than an e-folding length; a test pins that. The fifth
+  is new and has no sill, which is the shape Hanssen (2001) reports for
+  atmospheric delay -- a saturating model fitted to a fractal field returns
+  whatever sill and range the fit needs.
+
+  Semivariance, not the structure function: `gamma(0+)` is then the per-site
+  noise variance and `gamma(inf)` the field variance, both directly.
+  `Semivariogram.structure_function` gives `2 * gamma` for comparison with
+  the turbulence literature.
+
+- The saturating models take the *partial* sill rather than the sill, with a
+  floor of zero, so a sill below the nugget is impossible. Fitting the sill
+  directly is not safe: on a field of pure noise the curve is flat, only the
+  difference is identifiable, and the fit returned a sill of 0.00 beneath a
+  nugget of 4.05. `Semivariogram.sill` adds them back, and raises for
+  `power_law`.
+
+- `sample_pairs` enumerates the short range exhaustively with a k-d tree and
+  samples at random beyond it, the radius chosen from the site density.
+  Uniform sampling leaves single figures in the shortest bins -- 2, 1, 8 and
+  17 pairs in one run -- which is exactly where the nugget is read, and the
+  nugget came back as zero. Bins are log-spaced and start where there are
+  pairs to bin, for the same reason.
+
+- Bins are weighted by `gamma * sqrt(2 / count)`, the uncertainty of a mean
+  of squares, since counts differ by orders of magnitude. `chi2_reduced` is
+  reported on the same convention as elsewhere, and is what distinguishes a
+  model that fits from one that does not: on a smooth field `exponential`
+  returns 0.8 of the true noise with chi2 of 61, where `gaussian` recovers
+  it with 2.7.
+
+### Changed
+
+- scipy is now a dependency, for the model fit. It is the only place in the
+  package that needs a nonlinear optimiser.
+
+## [0.31.0] - 2026-12-31
+
+### Added
+
+- `PointCollection.__iter__`, yielding one `PointSeries` per site in row
+  order, each a copy carrying that row's `site_attrs` as its scalar `attrs`.
+  So a named collection yields named series, and `enumerate` lines up with
+  the rows of a fit made from it.
+
+  Iterating already worked, through Python's fallback of calling
+  `__getitem__` with 0, 1, 2 ... until `IndexError`. This makes it explicit
+  rather than something to be discovered.
+
+  No `__len__` alongside it, deliberately: `__len__` would make an empty
+  collection falsy, so `if pc:` would quietly mean `if pc.n_sites:`. A test
+  pins an empty collection as truthy.
+
+## [0.30.0] - 2026-12-30
+
+### Added
+
+- `PointSeries.fit_trajectory` spells its parameters out in full rather than
+  pointing at `PointCollection.fit_trajectory`, so `help()` on it answers
+  without a second lookup. The two are kept in step by hand, and each says
+  so.
+
+- A test asserting that every parameter of every signature appears in its
+  own docstring, wherever that docstring has a Parameters block. It covers
+  8 methods today and is what keeps the duplication above from rotting: a
+  parameter added to a signature and not to the text fails the suite. Tested
+  against a deliberate omission to confirm it is not passing vacuously.
+
+- `PointSeries.name`: this site's name, as a string rather than an array,
+  since a series is one site. `pc[i]` already carried `site_attrs['name']`
+  into `attrs`; this gives it a proper accessor and a None when absent.
+
+- `PointSeries.fit_trajectory(model=, reference_epoch=, min_epochs=)`. The
+  same arguments and the same solver as the collection's -- the series wraps
+  itself in a one-site collection, which is the trick its constructor
+  already uses to validate, and a test pins the result against fitting the
+  same site through the collection.
+
+  Returns a `Trajectory` holding one site, so parameters are read with a
+  `[0]`. A result type of its own would be a second class to keep in step
+  with the first for no gain but the index.
+
+- `sample_at` takes `site_attrs=` in the scalar case too, where each value
+  must be a single value rather than one per station, and lands in the
+  series' `attrs`. So a sampled point can be named whether one or many are
+  taken, and `name` is validated the same way in both.
+
+## [0.29.0] - 2026-12-30
+
+### Added
+
+- Site names as a first-class attribute. `site_attrs['name']` is validated
+  rather than coerced: at most `NAME_WIDTH` (9) characters, the current IGS
+  site-code width as in `ARSA00AUT`; unique; no blanks; strings only. A
+  numpy fixed-width string array truncates silently on assignment, which is
+  exactly the failure this prevents.
+
+- `PointCollection.site_index(name)` and `Trajectory.site_index(name)`,
+  worded as `component_index` is. A `Trajectory` inherits names through the
+  `site_attrs` it carried since 0.28.0, so a fit can be asked for a station
+  by code.
+
+- `sample_at` and `sample_along` take `site_attrs=`, merged with what they
+  record themselves, so names can be attached without rebuilding the
+  collection. Refuses a key the operation sets itself, a length that is not
+  one value per station, and -- on `sample_at` -- scalar x and y, which
+  return a `PointSeries` and have no site axis to attach to.
+
+### Changed
+
+- `fit_ramp` compares station names before coordinates where both sides
+  carry them, and names the offenders: *"only in samples: WTZR; only in
+  reference: KALA"*, or the same stations in a different order. The
+  coordinate check already refused a mispairing, so this adds no guarantee
+  -- it replaces a geometry complaint with the station code, which is the
+  form the problem is actually diagnosed in. Names remain optional and an
+  unnamed pair fits as before.
+
+- `load_gnss` writes `site_attrs['name']` where it wrote `'station'`, so one
+  key means a site's name everywhere.
+
+## [0.28.0] - 2026-12-30
+
+### Added
+
+- `Trajectory.site_attrs`, carried over from the collection that was fitted,
+  in the same row order as `values`. A fit made from `sample_at` or
+  `sample_along` now keeps the provenance of its own rows -- `n_sites`,
+  `sample_radius_m`, `distance_m` -- instead of leaving you holding the
+  collection beside the fit and trusting that the two orders still agree.
+  Read-only, like the collection's, and a copy, so editing one does not
+  reach the other. A fit from a plain collection has none, and its repr
+  says so by leaving the count out.
+
+  This is what lets a fitted profile be plotted against `distance_m`, or a
+  station's velocity be shown beside the `n_sites` that went into it, from
+  the one object.
+
 ## [0.27.0] - 2026-12-30
 
 ### Removed

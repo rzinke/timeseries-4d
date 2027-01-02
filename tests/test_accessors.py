@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ts4d import PointCollection
+from ts4d import PointCollection, PointSeries
 
 
 @pytest.fixture
@@ -347,6 +347,158 @@ def test_get_component_is_still_every_epoch(with_errors):
         with_errors.n_epochs,
     )
     assert "epoch" not in str(PointCollection.get_component.__code__.co_varnames)
+
+
+#### A series knows its own name, and can fit itself
+def test_a_series_carries_its_name_from_the_collection(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.arange(3, dtype=float),
+        y=np.zeros(3),
+        epochs=epochs,
+        values=np.ones((3, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+        site_attrs={"name": np.array(["ARSA", "ZIMM", "GRAZ"])},
+    )
+    assert pc[1].name == "ZIMM"
+    assert isinstance(pc[1].name, str)  # not a numpy scalar
+    assert pc[1].attrs["name"] == "ZIMM"
+
+
+def test_a_series_without_a_name(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.zeros(1),
+        y=np.zeros(1),
+        epochs=epochs,
+        values=np.ones((1, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    assert pc[0].name is None
+
+
+def test_sample_at_names_a_single_series(epochs, utm32):
+    n = 40
+    pc = PointCollection.from_xy(
+        x=np.linspace(0.0, 1000.0, n),
+        y=np.zeros(n),
+        epochs=epochs,
+        values=np.ones((n, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    ts = pc.sample_at(x=500.0, y=0.0, radius_m=80, site_attrs={"name": "ARSA00AUT"})
+    assert ts.name == "ARSA00AUT"
+    assert ts.attrs["n_sites"] > 0  # what the sampler records survives
+    with pytest.raises(ValueError, match="at most 9 characters"):
+        pc.sample_at(x=500.0, y=0.0, radius_m=80, site_attrs={"name": "FARTOOLONG"})
+
+
+def test_a_series_fits_a_trajectory(epochs, utm32, rng):
+    from ts4d.trajectories import Polynomial, TrajectoryModel
+
+    t_years = (epochs - epochs[0]) / np.timedelta64(365, "D")
+    truth = 5.0 - 25.0 * t_years
+    pc = PointCollection.from_xy(
+        x=np.zeros(1),
+        y=np.zeros(1),
+        epochs=epochs,
+        values=(truth + rng.normal(0, 0.01, len(epochs)))[None, :, None],
+        components=("LOS",),
+        crs=utm32,
+        site_attrs={"name": np.array(["ARSA"])},
+    )
+    series = pc[0]
+    fit = series.fit_trajectory(model=TrajectoryModel([Polynomial(degree=1)]))
+
+    assert fit.n_sites == 1
+    assert fit.get("velocity", component="LOS")[0] == pytest.approx(-25.0, abs=0.2)
+    assert fit.site_index("ARSA") == 0  # the name came along
+    assert fit.evaluate(epochs).shape == (1, len(epochs), 1)
+
+
+def test_a_series_fit_matches_the_collection_fit(epochs, utm32, rng):
+    """Same arithmetic either way: the series wraps itself in a one-site
+    collection and calls the same solver."""
+    from ts4d.trajectories import Polynomial, Sinusoid, TrajectoryModel
+
+    model = TrajectoryModel([Polynomial(degree=1), Sinusoid()])
+    values = rng.normal(0, 1, (3, len(epochs), 1))
+    pc = PointCollection.from_xy(
+        x=np.arange(3, dtype=float),
+        y=np.zeros(3),
+        epochs=epochs,
+        values=values,
+        errors=np.full((3, len(epochs), 1), 1.0),
+        components=("LOS",),
+        crs=utm32,
+    )
+    whole = pc.fit_trajectory(model=model)
+    for i in range(3):
+        one = pc[i].fit_trajectory(model=model)
+        assert one.values[0] == pytest.approx(whole.values[i], nan_ok=True)
+        assert one.covariance[0] == pytest.approx(whole.covariance[i], nan_ok=True)
+
+
+#### Iterating a collection
+def test_iterating_yields_a_series_per_site(epochs, utm32):
+    n = 4
+    pc = PointCollection.from_xy(
+        x=np.arange(n, dtype=float),
+        y=np.zeros(n),
+        epochs=epochs,
+        values=np.arange(n * len(epochs), dtype=float).reshape(n, -1, 1),
+        components=("LOS",),
+        crs=utm32,
+        site_attrs={"name": np.array(["ARSA", "PSAT", "GRAZ", "ZIMM"])},
+    )
+    out = list(pc)
+    assert len(out) == n
+    assert [s.name for s in out] == ["ARSA", "PSAT", "GRAZ", "ZIMM"]
+    for i, series in enumerate(out):
+        assert isinstance(series, PointSeries)
+        assert series.get_component("LOS") == pytest.approx(pc.values[i, :, 0])
+
+
+def test_iterating_matches_indexing(epochs, utm32):
+    n = 3
+    pc = PointCollection.from_xy(
+        x=np.arange(n, dtype=float),
+        y=np.zeros(n),
+        epochs=epochs,
+        values=np.ones((n, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    for i, series in enumerate(pc):
+        assert np.array_equal(series.coords, pc[i].coords, equal_nan=True)
+
+
+def test_iterating_an_empty_collection_stops_at_once(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.zeros(0),
+        y=np.zeros(0),
+        epochs=epochs,
+        values=np.zeros((0, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    assert list(pc) == []
+    assert bool(pc) is True  # no __len__, so an empty collection stays truthy
+
+
+def test_a_series_yielded_by_iteration_is_a_copy(epochs, utm32):
+    pc = PointCollection.from_xy(
+        x=np.zeros(2),
+        y=np.zeros(2),
+        epochs=epochs,
+        values=np.ones((2, len(epochs), 1)),
+        components=("LOS",),
+        crs=utm32,
+    )
+    first = next(iter(pc))
+    first.values[:] = 99.0
+    assert pc.values[0, 0, 0] == 1.0
 
 
 # end of file

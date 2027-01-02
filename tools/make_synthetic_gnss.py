@@ -188,7 +188,7 @@ def load_gnss(path, *, crs, component="LOS"):
             errors=data["errors"],
             components=(component,),
             crs=crs,
-            site_attrs={"station": data["names"]},
+            site_attrs={"name": data["names"]},
         )
 
 
